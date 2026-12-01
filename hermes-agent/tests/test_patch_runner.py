@@ -132,11 +132,13 @@ class TestPatchRunner(unittest.TestCase):
 
     def test_audit_cli_json_and_specs_clean_of_dashes_and_retired_targets(self) -> None:
         specs = odin_specs.get_specs()
-        self.assertEqual(len(specs), 19)
+        self.assertEqual(len(specs), 16)
         by_id = {s.id: s for s in specs}
         self.assertIn("pm_environments_bridge", by_id)
         self.assertIn("pm_packages_bridge", by_id)
         self.assertNotIn("fix_managed_worker_routed_env", by_id)
+        for retired_id in ("agy_v1029_client", "agy_tests_usage", "agy_tests_review"):
+            self.assertNotIn(retired_id, by_id)
         self.assertIn(
             "# Phase 4: the summary exists, so archive what the compaction drops or shortens, then assemble.",
             by_id["pre_compress_handover"].hunks[-1].anchor,

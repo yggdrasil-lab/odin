@@ -15,13 +15,12 @@ from odin_runtime.agy_stream_guard import (  # noqa: E402
     UsageSnapshot,
     account_usage,
     is_output_cap,
-    native_tool_decision,
     own_process_group_kwargs,
 )
 
 
 class TestOdinRuntimeStreamGuard(unittest.TestCase):
-    """Tests for cached/thinking usage accounting, native-tool decisions, and output caps."""
+    """Tests for cached/thinking usage accounting, output caps, and process group kwargs."""
 
     def test_account_usage_oneshot_folds_cached_and_thinking(self) -> None:
         snap = account_usage(
@@ -60,30 +59,6 @@ class TestOdinRuntimeStreamGuard(unittest.TestCase):
         # Lower counter signals agy restart -> resets only that counter.
         turn4 = account_usage({"input_tokens": 50, "output_tokens": 55}, baseline)
         self.assertEqual((turn4.input_tokens, turn4.output_tokens), (50, 15))
-
-    def test_native_tool_decision_retries_once_then_fails_loud(self) -> None:
-        retry_with_tools = native_tool_decision(
-            "run_command", retry_used=False, has_output=False, has_tools=True
-        )
-        self.assertEqual(retry_with_tools.action, "retry")
-        self.assertIn("<tool_call>", retry_with_tools.correction_prompt)
-
-        retry_plain = native_tool_decision(
-            "run_command", retry_used=False, has_output=False, has_tools=False
-        )
-        self.assertEqual(retry_plain.action, "retry")
-        self.assertIn("Answer directly with plain text", retry_plain.correction_prompt)
-
-        second_attempt = native_tool_decision(
-            "run_command", retry_used=True, has_output=False, has_tools=True
-        )
-        self.assertEqual(second_attempt.action, "fail")
-        self.assertIn("run_command", second_attempt.error_message)
-
-        after_output = native_tool_decision(
-            "run_command", retry_used=False, has_output=True, has_tools=True
-        )
-        self.assertEqual(after_output.action, "fail")
 
     def test_is_output_cap_and_process_group_kwargs(self) -> None:
         signals = ("context length", "prompt is too long")

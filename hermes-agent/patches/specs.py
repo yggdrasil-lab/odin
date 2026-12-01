@@ -8,8 +8,7 @@ from patch_runner import Hunk, PatchSpec
 
 _MARKER_OUTPUT_CAP = "# odin-patch: agy output-truncation wording"
 _MARKER_PROCESS = "# odin-patch: remove PR_SET_PDEATHSIG via odin_runtime"
-_MARKER_CLIENT = "# odin-patch: preserve _worker_usage_baseline and native-tool retry"
-_MARKER_STREAM = "# odin-patch: delegate stream usage and native tool guard to odin_runtime"
+_MARKER_STREAM = "# odin-patch: preserve thinking_tokens in stream usage"
 _MARKER_MODELS = "# odin-patch: delegate agy catalog policy to odin_runtime"
 _MARKER_INIT = "# odin-patch: enforce HERMES_AGY_ALLOWED_MODELS via odin_runtime"
 _MARKER_PREAMBLE = "# odin-patch: append odin_runtime PREAMBLE_RULES"
@@ -23,75 +22,6 @@ _MARKER_APPROVAL = "# odin-patch: clarify unattended execution error messaging f
 _MARKER_MEDIA_SWEEP = "# odin-patch: startup_api_media_sweep_offload"
 _MARKER_TEST_MAIN = "# odin-patch: align upstream antigravity tests with odin hooks"
 _MARKER_TEST_LIFETIME = "# odin-patch: align test_process_lifetime with setsid contract"
-_MARKER_TEST_USAGE = "# odin-patch: align test_worker_usage with cached prompt_tokens"
-_MARKER_TEST_REVIEW = "# odin-patch: align test_review_regressions with cached prompt_tokens"
-
-_LOOP_SUCCESS_TAIL = (
-    "                    success = (\n"
-    '                        status == "SUCCESS"\n'
-    "                        and not error_msg\n"
-    "                        and bool(has_content or has_tool_calls or text_buffer or final_resp)\n"
-    "                    )\n"
-    "                    break\n"
-)
-
-_LOOP_SUCCESS_TAIL_INDENTED = (
-    "                        success = (\n"
-    '                            status == "SUCCESS"\n'
-    "                            and not error_msg\n"
-    "                            and bool(has_content or has_tool_calls or text_buffer or final_resp)\n"
-    "                        )\n"
-    "                        break\n"
-)
-
-_RETRY_WRAPPER_SUFFIX = (
-    "                if native_tool_retry_name is not None:\n"
-    "                    watchdog_stop.set()\n"
-    "                    if watchdog_thread and watchdog_thread.is_alive():\n"
-    "                        watchdog_thread.join(timeout=0.2)\n"
-    "                    new_proc, new_baseline = self.client._respawn_for_native_tool_retry(\n"
-    "                        old_proc=self.proc,\n"
-    "                        is_worker=self.is_worker,\n"
-    "                        model=self.model,\n"
-    "                        effort=self._effort,\n"
-    "                        messages=list(self.messages or []),\n"
-    "                        tools=self._tools,\n"
-    "                        tool_choice=self._tool_choice,\n"
-    "                        tool_name=native_tool_retry_name,\n"
-    "                    )\n"
-    "                    self.proc = new_proc\n"
-    "                    if self.is_worker and new_baseline is not None:\n"
-    "                        self.usage_baseline = new_baseline\n"
-    '                    self.conversation_id = ""\n'
-    "                    self._early_error = None\n"
-    '                    text_buffer = ""\n'
-    "                    usage_data = {}\n"
-    "                    has_content = False\n"
-    "                    has_tool_calls = False\n"
-    "                    used_tool_call_ids.clear()\n"
-    "                    next_tool_call_index = 0\n"
-    "                    in_tool_call = False\n"
-    "                    md_state = _MarkdownCodeState()\n"
-    '                    error_msg = ""\n'
-    '                    status = ""\n'
-    "                    saw_result = False\n"
-    "                    success = False\n"
-    "                    stop_reason = None\n"
-    "                    last_stdout_at = None\n"
-    "                    start_time = time.monotonic()\n"
-    "                    start_wall = time.time()\n"
-    "                    deadline = start_time + self.timeout\n"
-    "                    if gemini_dir:\n"
-    "                        watchdog_stop = threading.Event()\n"
-    "                        watchdog_thread = threading.Thread(\n"
-    "                            target=_make_watchdog_target(watchdog_stop, self.proc, start_time, start_wall),\n"
-    '                            name="agy-quota-watchdog",\n'
-    "                            daemon=True,\n"
-    "                        )\n"
-    "                        watchdog_thread.start()\n"
-    "                    continue\n"
-    "                break\n"
-)
 
 _AGY_OUTPUT_CAP_SPEC = PatchSpec(
     id="agy_output_cap",
@@ -155,189 +85,6 @@ _AGY_PROCESS_SPEC = PatchSpec(
     ),
 )
 
-_AGY_CLIENT_SPEC = PatchSpec(
-    id="agy_v1029_client",
-    root_key="agy_plugin",
-    rel_path="client.py",
-    marker=_MARKER_CLIENT,
-    retired_probe="def _respawn_for_native_tool_retry",
-    hunks=(
-        Hunk(
-            label="_terminate_worker_locked",
-            anchor=(
-                "        # The session is gone: any later usage from it belongs to a dead\n"
-                "        # session, and the next spawn must start from a clean baseline.\n"
-                "        self._worker_usage_baseline = {}\n"
-                "        # Full-send diagnostics compare only fresh-context requests, never\n"
-                "        # session counters or deltas. Their reference survives worker resets.\n"
-                "        if not keep_conversation:\n"
-                "            self._worker_conversation_id = None\n"
-                "            self._conversation_history = []\n"
-            ),
-            replacement=(
-                f"        {_MARKER_CLIENT}\n"
-                "        if not keep_conversation:\n"
-                "            self._worker_usage_baseline = {}\n"
-                "            self._worker_conversation_id = None\n"
-                "            self._conversation_history = []\n"
-            ),
-        ),
-        Hunk(
-            label="_get_or_spawn_worker",
-            anchor=(
-                "            self._worker_media_rules = read_media_rules(self._isolated_gemini_dir)\n"
-                "            self._worker_usage_baseline = {}\n"
-                "            self._active_processes.add(proc)\n"
-            ),
-            replacement=(
-                "            self._worker_media_rules = read_media_rules(self._isolated_gemini_dir)\n"
-                "            if not conversation_id:\n"
-                "                self._worker_usage_baseline = {}\n"
-                "            self._active_processes.add(proc)\n"
-            ),
-        ),
-        Hunk(
-            label="_run_oneshot_completion",
-            anchor=(
-                "        stream_iter = AntigravityStream(\n"
-                "            proc=proc,\n"
-                "            client=self,\n"
-                "            model=model,\n"
-                "            timeout=timeout,\n"
-                "            tools=tools,\n"
-                "            is_worker=False,\n"
-            ),
-            replacement=(
-                "        stream_iter = AntigravityStream(\n"
-                "            proc=proc,\n"
-                "            client=self,\n"
-                "            model=model,\n"
-                "            timeout=timeout,\n"
-                "            tools=tools,\n"
-                "            tool_choice=tool_choice,\n"
-                "            effort=effort,\n"
-                "            is_worker=False,\n"
-            ),
-        ),
-        Hunk(
-            label="_respawn_for_native_tool_retry",
-            anchor="    def _create_chat_completion(\n",
-            replacement=(
-                "    def _respawn_for_native_tool_retry(\n"
-                "        self, *, old_proc: subprocess.Popen, is_worker: bool, model: str,\n"
-                "        effort: str | None, messages: list[dict[str, Any]],\n"
-                "        tools: list[dict[str, Any]] | None, tool_choice: Any, tool_name: str,\n"
-                "    ) -> tuple[subprocess.Popen, dict[str, int] | None]:\n"
-                "        from odin_runtime.agy_stream_guard import native_tool_decision\n"
-                "        base_prompt = _format_messages_as_prompt(\n"
-                "            messages, model=model, tools=tools, tool_choice=tool_choice,\n"
-                "            media_sink=self._materialized_media,\n"
-                "        )\n"
-                "        decision = native_tool_decision(\n"
-                "            tool_name, retry_used=False, has_output=False, has_tools=bool(tools),\n"
-                "        )\n"
-                "        prompt_payload = base_prompt + decision.correction_prompt\n"
-                '        dump_prompt_debug(prompt=prompt_payload, branch="native_tool_retry", model=model, messages=messages)\n'
-                "        resolved_effort = effort if effort is not None else self._resolve_model_and_effort(model)[1]\n"
-                "        if is_worker:\n"
-                "            with self._lock:\n"
-                "                self._raise_if_cancelled()\n"
-                "                if self._worker_proc is old_proc:\n"
-                "                    self._terminate_worker_locked(keep_conversation=False)\n"
-                "                else:\n"
-                "                    self._active_processes.discard(old_proc)\n"
-                "                    self._terminate_process(old_proc)\n"
-                "                self._purge_isolated_conversations()\n"
-                "            proc = self._get_or_spawn_worker(model, resolved_effort, conversation_id=None)\n"
-                "            with self._lock:\n"
-                "                baseline: dict[str, int] | None = self._worker_usage_baseline\n"
-                "            try:\n"
-                "                self._raise_if_cancelled()\n"
-                "                if proc.stdin:\n"
-                '                    proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt_payload}}) + "\\n")\n'
-                "                    proc.stdin.flush()\n"
-                "            except (BrokenPipeError, OSError) as exc:\n"
-                "                with self._lock:\n"
-                "                    self._terminate_worker_locked(keep_conversation=False)\n"
-                "                raise RuntimeError(decision.error_message) from exc\n"
-                "            return proc, baseline\n"
-                "        with self._lock:\n"
-                "            self._raise_if_cancelled()\n"
-                "            self._active_processes.discard(old_proc)\n"
-                "            self._terminate_process(old_proc)\n"
-                "            sync_isolated_token(self._isolated_home)\n"
-                "            cmd_args = [self._command, *self._args]\n"
-                '            if model: cmd_args.extend(["--model", model])\n'
-                '            if resolved_effort: cmd_args.extend(["--effort", resolved_effort])\n'
-                "            proc = subprocess.Popen(\n"
-                '                cmd_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n'
-                '                text=True, encoding="utf-8", errors="replace", bufsize=1,\n'
-                "                cwd=self._cwd, env=self._child_env(), **_own_process_group(),\n"
-                "            )\n"
-                "            self._active_processes.add(proc)\n"
-                "            register_tracked_process(proc)\n"
-                "            start_stderr_drainer(proc)\n"
-                "        try:\n"
-                "            self._raise_if_cancelled()\n"
-                "            if proc.stdin:\n"
-                '                proc.stdin.write(prompt_payload + "\\n")\n'
-                "                proc.stdin.flush()\n"
-                "                proc.stdin.close()\n"
-                "        except OSError:\n"
-                "            self._raise_if_cancelled()\n"
-                "        return proc, None\n\n"
-                "    def _create_chat_completion(\n"
-            ),
-        ),
-        Hunk(
-            label="worker_stream_1",
-            anchor=(
-                "                stream_iter = AntigravityStream(\n"
-                "                    proc=proc,\n"
-                "                    client=self,\n"
-                "                    model=resolved_model,\n"
-                "                    timeout=effective_timeout,\n"
-                "                    tools=tools,\n"
-                "                    is_worker=True,\n"
-            ),
-            replacement=(
-                "                stream_iter = AntigravityStream(\n"
-                "                    proc=proc,\n"
-                "                    client=self,\n"
-                "                    model=resolved_model,\n"
-                "                    timeout=effective_timeout,\n"
-                "                    tools=tools,\n"
-                "                    tool_choice=tool_choice,\n"
-                "                    effort=effort,\n"
-                "                    is_worker=True,\n"
-            ),
-        ),
-        Hunk(
-            label="worker_stream_2",
-            anchor=(
-                "                    stream_iter = AntigravityStream(\n"
-                "                        proc=proc,\n"
-                "                        client=self,\n"
-                "                        model=resolved_model,\n"
-                "                        timeout=effective_timeout,\n"
-                "                        tools=tools,\n"
-                "                        is_worker=True,\n"
-            ),
-            replacement=(
-                "                    stream_iter = AntigravityStream(\n"
-                "                        proc=proc,\n"
-                "                        client=self,\n"
-                "                        model=resolved_model,\n"
-                "                        timeout=effective_timeout,\n"
-                "                        tools=tools,\n"
-                "                        tool_choice=tool_choice,\n"
-                "                        effort=effort,\n"
-                "                        is_worker=True,\n"
-            ),
-        ),
-    ),
-)
-
 _AGY_STREAM_SPEC = PatchSpec(
     id="agy_v1029_stream",
     root_key="agy_plugin",
@@ -346,300 +93,67 @@ _AGY_STREAM_SPEC = PatchSpec(
     retired_probe="thinking_tokens",
     hunks=(
         Hunk(
-            label="_UsageDeltas_and_delta_worker",
+            label="_TurnUsage",
             anchor=(
-                "class _UsageDeltas(NamedTuple):\n"
-                '    """Per-turn usage derived from cumulative worker-session counters."""\n\n'
+                "class _TurnUsage(NamedTuple):\n"
+                '    """Per-turn agy counters, with fresh and cached input kept separate."""\n\n'
                 "    input_tokens: int\n"
                 "    output_tokens: int\n"
-                "    total_tokens: int\n"
-                "    cache_read_tokens: int\n"
+                "    cache_read_tokens: int\n\n"
+                "    @property\n"
+                "    def prompt_tokens(self) -> int:\n"
+                '        """Chat Completions prompt_tokens includes cache reads."""\n'
+                "        return self.input_tokens + self.cache_read_tokens\n\n"
+                "    def as_chat_usage(self) -> SimpleNamespace:\n"
+                "        # agy's total_tokens is not a Chat Completions total: it can omit\n"
+                "        # cache reads. Derive the total from the same buckets as the prompt.\n"
+                "        return SimpleNamespace(\n"
+                "            prompt_tokens=self.prompt_tokens,\n"
+                "            completion_tokens=self.output_tokens,\n"
+                "            total_tokens=self.prompt_tokens + self.output_tokens,\n"
+                "            prompt_tokens_details=SimpleNamespace(cached_tokens=self.cache_read_tokens),\n"
+                "        )\n"
             ),
             replacement=(
-                "from odin_runtime.agy_stream_guard import (\n"
-                "    account_usage as _odin_account_usage,\n"
-                "    native_tool_decision as _odin_native_tool_decision,\n"
-                ")\n\n\n"
-                "class _UsageDeltas(NamedTuple):\n"
-                '    """Per-turn usage derived from cumulative worker-session counters."""\n\n'
+                f"{_MARKER_STREAM}\n"
+                "class _TurnUsage(NamedTuple):\n"
+                '    """Per-turn agy counters, with fresh and cached input kept separate."""\n\n'
                 "    input_tokens: int\n"
                 "    output_tokens: int\n"
-                "    total_tokens: int\n"
                 "    cache_read_tokens: int\n"
-                "    thinking_tokens: int\n"
-            ),
-        ),
-        Hunk(
-            label="_delta_worker_usage_delegate",
-            anchor=(
-                "    return _UsageDeltas(\n"
-                "        input_tokens=input_delta,\n"
-                "        output_tokens=output_delta,\n"
-                "        total_tokens=total_delta,\n"
-                '        cache_read_tokens=_counter_delta(usage_data, baseline, "cache_read_tokens"),\n'
-                "    )\n"
-            ),
-            replacement=(
-                "    return _UsageDeltas(\n"
-                "        input_tokens=input_delta,\n"
-                "        output_tokens=output_delta,\n"
-                "        total_tokens=total_delta,\n"
-                '        cache_read_tokens=_counter_delta(usage_data, baseline, "cache_read_tokens"),\n'
-                '        thinking_tokens=_counter_delta(usage_data, baseline, "thinking_tokens"),\n'
-                "    )\n"
-            ),
-        ),
-        Hunk(
-            label="_usage_totals",
-            anchor=(
-                "    def _usage_totals(self, usage_data: dict[str, Any]) -> tuple[int, int, int, int]:\n"
-                '        """(input, output, total, cached) token counts for the usage chunk.\n\n'
-                "        Persistent worker sessions report cumulative usage, so worker streams\n"
-                "        forward per-turn deltas against their session baseline. Oneshot\n"
-                "        processes already report per-turn usage and are forwarded raw; they\n"
-                "        never touch the worker baseline.\n"
-                '        """\n'
-                "        if self.is_worker and self.usage_baseline is not None:\n"
-                "            deltas = _delta_worker_usage(usage_data, self.usage_baseline)\n"
-                "            return (\n"
-                "                deltas.input_tokens,\n"
-                "                deltas.output_tokens,\n"
-                "                deltas.total_tokens,\n"
-                "                deltas.cache_read_tokens,\n"
-                "            )\n"
-                '        input_tokens = int(usage_data.get("input_tokens", 0) or 0)\n'
-                '        output_tokens = int(usage_data.get("output_tokens", 0) or 0)\n'
-                '        total_tokens = int(usage_data.get("total_tokens", input_tokens + output_tokens) or 0)\n'
-                '        cached_tokens = int(usage_data.get("cache_read_tokens", 0) or 0)\n'
-                "        return input_tokens, output_tokens, total_tokens, cached_tokens\n"
-            ),
-            replacement=(
-                "    def _usage_totals(self, usage_data: dict[str, Any]) -> tuple[int, int, int, int, int]:\n"
-                "        baseline = self.usage_baseline if (self.is_worker and self.usage_baseline is not None) else None\n"
-                "        snap = _odin_account_usage(usage_data, baseline)\n"
-                "        return (\n"
-                "            snap.prompt_tokens,\n"
-                "            snap.output_tokens,\n"
-                "            snap.total_tokens,\n"
-                "            snap.cached_tokens,\n"
-                "            snap.thinking_tokens,\n"
+                "    thinking_tokens: int = 0\n\n"
+                "    @property\n"
+                "    def prompt_tokens(self) -> int:\n"
+                '        """Chat Completions prompt_tokens includes cache reads."""\n'
+                "        return self.input_tokens + self.cache_read_tokens\n\n"
+                "    def as_chat_usage(self) -> SimpleNamespace:\n"
+                "        # agy's total_tokens is not a Chat Completions total: it can omit\n"
+                "        # cache reads. Derive the total from the same buckets as the prompt.\n"
+                "        return SimpleNamespace(\n"
+                "            prompt_tokens=self.prompt_tokens,\n"
+                "            completion_tokens=self.output_tokens,\n"
+                "            total_tokens=self.prompt_tokens + self.output_tokens,\n"
+                "            prompt_tokens_details=SimpleNamespace(cached_tokens=self.cache_read_tokens),\n"
+                "            completion_tokens_details=SimpleNamespace(reasoning_tokens=self.thinking_tokens),\n"
                 "        )\n"
             ),
         ),
         Hunk(
-            label="__init__signature",
+            label="_delta_worker_usage",
             anchor=(
-                "        delivery_watch: Any = None,\n"
-                '        delivery_sample_key: str = "",\n'
-                "    ):\n"
+                "    return _TurnUsage(\n"
+                '        input_tokens=_counter_delta(usage_data, baseline, "input_tokens"),\n'
+                '        output_tokens=_counter_delta(usage_data, baseline, "output_tokens"),\n'
+                '        cache_read_tokens=_counter_delta(usage_data, baseline, "cache_read_tokens"),\n'
+                "    )\n"
             ),
             replacement=(
-                "        delivery_watch: Any = None,\n"
-                '        delivery_sample_key: str = "",\n'
-                "        tool_choice: Any = None,\n"
-                "        effort: str | None = None,\n"
-                "    ):\n"
-            ),
-        ),
-        Hunk(
-            label="__init__attrs",
-            anchor=(
-                "        self.timeout = timeout\n"
-                "        self.has_tools = bool(tools)\n"
-                "        self.is_worker = is_worker\n"
-            ),
-            replacement=(
-                "        self.timeout = timeout\n"
-                "        self._tools = tools\n"
-                "        self._tool_choice = tool_choice\n"
-                "        self._effort = effort\n"
-                "        self._native_tool_retry_used = False\n"
-                "        self.has_tools = bool(tools)\n"
-                "        self.is_worker = is_worker\n"
-            ),
-        ),
-        Hunk(
-            label="_stream_generator_head",
-            anchor=(
-                '        gemini_dir = getattr(self.client, "_isolated_gemini_dir", None)\n'
-                "        watchdog_stop = threading.Event()\n"
-                "        watchdog_thread: threading.Thread | None = None\n\n"
-                "        if gemini_dir:\n"
-                "            def _watchdog_loop() -> None:\n"
-                "                while not watchdog_stop.wait(timeout=0.3):\n"
-                "                    if time.monotonic() - start_time < 1.0:\n"
-                "                        continue\n"
-                "                    quota_err = _check_early_quota_error(gemini_dir, min_mtime=start_wall)\n"
-                "                    if quota_err:\n"
-                "                        self._early_error = quota_err\n"
-                "                        logger.warning(\n"
-                '                            "Antigravity process hit early quota limit: %s; terminating to prevent hang.",\n'
-                "                            quota_err,\n"
-                "                        )\n"
-                "                        self.client._terminate_process(self.proc)\n"
-                "                        break\n\n"
-                "            watchdog_thread = threading.Thread(\n"
-                "                target=_watchdog_loop,\n"
-                '                name="agy-quota-watchdog",\n'
-                "                daemon=True,\n"
-                "            )\n"
-                "            watchdog_thread.start()\n\n"
-                "        try:\n"
-            ),
-            replacement=(
-                f"        {_MARKER_STREAM}\n"
-                '        gemini_dir = getattr(self.client, "_isolated_gemini_dir", None)\n'
-                "        watchdog_stop = threading.Event()\n"
-                "        watchdog_thread: threading.Thread | None = None\n\n"
-                "        def _make_watchdog_target(stop_ev: threading.Event, target_proc: subprocess.Popen, t0: float, w0: float):\n"
-                "            def _watchdog_loop() -> None:\n"
-                "                while not stop_ev.wait(timeout=0.3):\n"
-                "                    if time.monotonic() - t0 < 1.0:\n"
-                "                        continue\n"
-                "                    quota_err = _check_early_quota_error(gemini_dir, min_mtime=w0)\n"
-                "                    if quota_err:\n"
-                "                        self._early_error = quota_err\n"
-                '                        logger.warning("Antigravity process hit early quota limit: %s; terminating to prevent hang.", quota_err)\n'
-                "                        self.client._terminate_process(target_proc)\n"
-                "                        break\n"
-                "            return _watchdog_loop\n\n"
-                "        if gemini_dir:\n"
-                "            watchdog_thread = threading.Thread(\n"
-                "                target=_make_watchdog_target(watchdog_stop, self.proc, start_time, start_wall),\n"
-                '                name="agy-quota-watchdog",\n'
-                "                daemon=True,\n"
-                "            )\n"
-                "            watchdog_thread.start()\n\n"
-                "        try:\n"
-            ),
-        ),
-        Hunk(
-            label="native_tool_step",
-            anchor=(
-                "                        else:\n"
-                "                            logger.warning(\n"
-                "                                \"Antigravity attempted native tool invocation '%s'; neutralizing to prevent host execution.\",\n"
-                '                                step.get("tool_name"),\n'
-                "                            )\n"
-                "                            self.close()\n"
-                "                            # Recorded so the post-loop positive-evidence check\n"
-                "                            # does not treat this security abort as an empty\n"
-                "                            # failed turn: the process is terminated right here\n"
-                "                            # on purpose (see\n"
-                "                            # test_native_tool_step_neutralization_in_stream).\n"
-                "                            # The stop cause is recorded too, so diagnostics do\n"
-                "                            # not misreport this deliberate abort as a deadline.\n"
-                "                            neutralized_tool_step = True\n"
-                '                            stop_reason = "native tool step neutralized"\n'
-                '                            # Issue #52: a bare empty completion reads as "no\n'
-                '                            # content or reasoning", so Hermes nudged, got the\n'
-                "                            # same silence on every retry, and silently failed\n"
-                "                            # the turn over to a different provider while the\n"
-                "                            # quota meter still showed headroom. The block is\n"
-                "                            # surfaced as real content instead: the host sees\n"
-                "                            # WHY the turn stopped, the quota was never denied,\n"
-                "                            # and on any Hermes retry the explanation sits in\n"
-                "                            # the model's history so it can re-issue the step\n"
-                "                            # as a <tool_call> block. Containment is unchanged:\n"
-                "                            # the process dies here, nothing was executed.\n"
-                "                            #\n"
-                "                            # The chunk is emitted in ONE piece together with\n"
-                "                            # the finish reason at the post-loop finish yield:\n"
-                "                            # a yield here would suspend the generator after\n"
-                "                            # close(), and __next__'s ``if self._closed`` guard\n"
-                "                            # would end the stream before the finish chunk\n"
-                "                            # could ever be emitted.\n"
-                "                            has_content = True\n"
-                "                            neutralized_text = (\n"
-                "                                f\"[Antigravity] Native tool invocation '{tool_name}' was blocked by host security policy; \"\n"
-                '                                "nothing was executed. Re-issue the step as a <tool_call> block using the host\'s tools "\n'
-                '                                "instead of Antigravity\'s native tools."\n'
-                "                            )\n"
-                "                            break\n"
-            ),
-            replacement=(
-                "                        else:\n"
-                "                            logger.warning(\n"
-                "                                \"Antigravity attempted native tool invocation '%s'; neutralizing to prevent host execution.\",\n"
-                '                                step.get("tool_name"),\n'
-                "                            )\n"
-                "                            decision = _odin_native_tool_decision(\n"
-                "                                tool_name,\n"
-                "                                retry_used=self._native_tool_retry_used,\n"
-                "                                has_output=bool(has_content or has_tool_calls),\n"
-                "                                has_tools=self.has_tools,\n"
-                "                            )\n"
-                '                            if decision.action == "retry" and self.client is not None and hasattr(self.client, "_respawn_for_native_tool_retry"):\n'
-                "                                self._native_tool_retry_used = True\n"
-                "                                native_tool_retry_name = tool_name\n"
-                "                                break\n"
-                "                            self.close()\n"
-                "                            raise RuntimeError(decision.error_message)\n"
-            ),
-        ),
-        Hunk(
-            label="native_tool_retry_loop",
-            anchor="        try:\n            while time.monotonic() < deadline:\n",
-            replacement=(
-                "        try:\n"
-                "            while True:\n"
-                "                native_tool_retry_name: str | None = None\n"
-                "                while time.monotonic() < deadline:\n"
-            ),
-            end_anchor=_LOOP_SUCCESS_TAIL + "\n            if not saw_result and stop_reason is None:\n",
-            end_replacement=(
-                _LOOP_SUCCESS_TAIL_INDENTED
-                + _RETRY_WRAPPER_SUFFIX
-                + "\n            if not saw_result and stop_reason is None:\n"
-            ),
-            indent_delta=4,
-        ),
-        Hunk(
-            label="usage_totals_unpack",
-            anchor="            input_tokens, output_tokens, total_tokens, cached_tokens = self._usage_totals(usage_data)\n",
-            replacement="            prompt_tokens, output_tokens, total_tokens, cached_tokens, thinking_tokens = self._usage_totals(usage_data)\n",
-        ),
-        Hunk(
-            label="delivery_watch_prompt_tokens",
-            anchor=(
-                "                watch.observe(\n"
-                "                    self.prompt_chars, input_tokens + cached_tokens,\n"
-                "                    sample_key=self.delivery_sample_key,\n"
-                "                )\n"
-            ),
-            replacement=(
-                "                watch.observe(\n"
-                "                    self.prompt_chars, prompt_tokens,\n"
-                "                    sample_key=self.delivery_sample_key,\n"
-                "                )\n"
-            ),
-        ),
-        Hunk(
-            label="finish_and_usage",
-            anchor=(
-                "            if neutralized_tool_step:\n"
-                "                # Issue #52: the security abort carries its explanation and\n"
-                "                # the finish reason in one chunk \u2014 content makes the host\n"
-                "                # treat the turn as answered instead of empty.\n"
-                "                yield self._make_chunk(content=neutralized_text, finish_reason=finish_reason)\n"
-                "            else:\n"
-                "                yield self._make_chunk(finish_reason=finish_reason)\n\n"
-                "            usage = SimpleNamespace(\n"
-                "                prompt_tokens=input_tokens,\n"
-                "                completion_tokens=output_tokens,\n"
-                "                total_tokens=total_tokens,\n"
-                "                prompt_tokens_details=SimpleNamespace(cached_tokens=cached_tokens),\n"
-                "            )\n"
-            ),
-            replacement=(
-                "            yield self._make_chunk(finish_reason=finish_reason)\n\n"
-                "            usage = SimpleNamespace(\n"
-                "                prompt_tokens=prompt_tokens,\n"
-                "                completion_tokens=output_tokens,\n"
-                "                total_tokens=total_tokens,\n"
-                "                prompt_tokens_details=SimpleNamespace(cached_tokens=cached_tokens),\n"
-                "                completion_tokens_details=SimpleNamespace(reasoning_tokens=thinking_tokens),\n"
-                "            )\n"
+                "    return _TurnUsage(\n"
+                '        input_tokens=_counter_delta(usage_data, baseline, "input_tokens"),\n'
+                '        output_tokens=_counter_delta(usage_data, baseline, "output_tokens"),\n'
+                '        cache_read_tokens=_counter_delta(usage_data, baseline, "cache_read_tokens"),\n'
+                '        thinking_tokens=_counter_delta(usage_data, baseline, "thinking_tokens"),\n'
+                "    )\n"
             ),
         ),
         Hunk(
@@ -704,9 +218,11 @@ _AGY_MODELS_SPEC = PatchSpec(
             ),
         ),
         Hunk(
-            label="_KNOWN_EFFORTS_and_ALIASES",
+            label="_KNOWN_EFFORTS",
             anchor=(
                 "_KNOWN_EFFORTS: dict[str, tuple[str, ...]] = {\n"
+                "    # agy 1.5.16 lists -xhigh and accepts `--effort xhigh` for it.\n"
+                '    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),\n'
                 '    "gemini-3.8-flash": ("low", "medium", "high"),\n'
                 '    "gemini-3.7-flash": ("low", "medium", "high"),\n'
                 '    "gemini-3.6-flash": ("low", "medium", "high"),\n'
@@ -715,7 +231,32 @@ _AGY_MODELS_SPEC = PatchSpec(
                 '    "claude-opus-4-6-thinking": (),\n'
                 '    "gpt-oss-120b": ("medium",),\n'
                 "}\n\n"
-                "_FALLBACK_MODELS = list(_KNOWN_EFFORTS)\n\n"
+                "_FALLBACK_MODELS = list(_KNOWN_EFFORTS)\n"
+            ),
+            replacement=(
+                "_KNOWN_EFFORTS: dict[str, tuple[str, ...]] = effective_known_efforts()\n\n"
+                "_FALLBACK_MODELS = effective_fallback_models()\n"
+            ),
+        ),
+        Hunk(
+            label="fallback_rows",
+            anchor=(
+                "    marker = _fallback_marker()\n"
+                "    if marker is None:\n"
+                "        return list(_FALLBACK_MODELS)\n"
+                "    return marker(_FALLBACK_MODELS)\n"
+            ),
+            replacement=(
+                "    rows = effective_fallback_models()\n"
+                "    marker = _fallback_marker()\n"
+                "    if marker is None:\n"
+                "        return rows\n"
+                "    return marker(rows)\n"
+            ),
+        ),
+        Hunk(
+            label="_MODEL_ALIASES",
+            anchor=(
                 "_MODEL_ALIASES = {\n"
                 '    "default": "gemini-3.8-flash",\n'
                 '    "flash": "gemini-3.8-flash",\n'
@@ -732,11 +273,7 @@ _AGY_MODELS_SPEC = PatchSpec(
                 '    "claude-opus-5-5": "claude-opus-4-6-thinking",\n'
                 "}\n"
             ),
-            replacement=(
-                "_KNOWN_EFFORTS: dict[str, tuple[str, ...]] = effective_known_efforts()\n"
-                "_FALLBACK_MODELS = effective_fallback_models()\n"
-                "_MODEL_ALIASES = effective_model_aliases()\n"
-            ),
+            replacement="_MODEL_ALIASES = effective_model_aliases()\n",
         ),
         Hunk(
             label="parse_catalog",
@@ -762,16 +299,18 @@ _AGY_MODELS_SPEC = PatchSpec(
         Hunk(
             label="load_catalog",
             anchor=(
-                "    global _catalog_cache\n"
+                "    global _catalog_cache, _rows_cache, _catalog_warned_at\n"
                 "    try:\n"
                 "        from .process import _no_window, resolve_agy_command\n"
                 "    except ImportError:\n"
                 "        from process import _no_window, resolve_agy_command\n\n"
                 "    with _catalog_lock:\n"
                 "        if only_if_stale:\n"
-                "            fresh = _cached_catalog()\n"
+                "            fresh = _cached_catalog(max_age=max_age)\n"
                 "            if fresh is not None:\n"
                 "                return fresh\n"
+                "        previous = _catalog_cache\n"
+                '        raw_stdout = ""\n'
                 "        try:\n"
                 "            res = subprocess.run(\n"
                 '                [resolve_agy_command(), "models"],\n'
@@ -780,36 +319,152 @@ _AGY_MODELS_SPEC = PatchSpec(
                 "                timeout=timeout,\n"
                 "                **_no_window(),\n"
                 "            )\n"
-                "            catalog = parse_catalog(res.stdout)\n"
+                "            raw_stdout = res.stdout\n"
+                "            catalog = parse_catalog(raw_stdout)\n"
             ),
             replacement=(
-                "    global _catalog_cache\n"
+                "    global _catalog_cache, _rows_cache, _catalog_warned_at\n"
                 "    try:\n"
                 "        from .process import _no_window, resolve_agy_command, resolve_real_token_path\n"
                 "    except ImportError:\n"
                 "        from process import _no_window, resolve_agy_command, resolve_real_token_path\n\n"
                 "    with _catalog_lock:\n"
                 "        if only_if_stale:\n"
-                "            fresh = _cached_catalog()\n"
+                "            fresh = _cached_catalog(max_age=max_age)\n"
                 "            if fresh is not None:\n"
                 "                return fresh\n"
+                "        previous = _catalog_cache\n"
+                '        raw_stdout = ""\n'
                 "        try:\n"
                 '            run_kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": timeout, **_no_window()}\n'
                 "            agy_home = derive_agy_home(resolve_real_token_path())\n"
                 "            if agy_home is not None:\n"
                 '                run_kwargs["env"] = {**os.environ, "HOME": agy_home}\n'
                 '            res = subprocess.run([resolve_agy_command(), "models"], **run_kwargs)\n'
-                "            catalog = parse_catalog(res.stdout)\n"
+                "            raw_stdout = res.stdout\n"
+                "            catalog = parse_catalog(raw_stdout)\n"
+            ),
+        ),
+        Hunk(
+            label="parse_and_load_catalog_rows",
+            anchor=(
+                "    rows: list[dict[str, str]] = []\n"
+                "    for base in order:\n"
+                "        levels = sorted(efforts[base], key=_EFFORT_RANK.__getitem__)\n"
+                '        rows.append({"id": base, "label": labels.get(base, base), "note": ", ".join(levels)})\n'
+                "    return rows\n\n\n"
+                "def load_catalog_rows(timeout: float = 15.0) -> list[dict[str, str]]:\n"
+                '    """Picker rows from `agy models`, cached with the same TTL as the catalog."""\n'
+                "    global _catalog_cache, _rows_cache\n"
+                "    try:\n"
+                "        from .process import _no_window, resolve_agy_command\n"
+                "    except ImportError:\n"
+                "        from process import _no_window, resolve_agy_command\n\n"
+                "    with _catalog_lock:\n"
+                "        if _rows_cache is not None and time.monotonic() < _rows_cache[0]:\n"
+                "            return [dict(r) for r in _rows_cache[1]]\n"
+                "        previous = _rows_cache\n"
+                '        raw_stdout = ""\n'
+                "        try:\n"
+                "            res = subprocess.run(\n"
+                '                [resolve_agy_command(), "models"],\n'
+                "                capture_output=True,\n"
+                "                text=True,\n"
+                "                timeout=timeout,\n"
+                "                **_no_window(),\n"
+                "            )\n"
+                "            raw_stdout = res.stdout\n"
+                "            rows = parse_catalog_rows(raw_stdout)\n"
+                "        except Exception as exc:\n"
+                '            logger.debug("Antigravity picker catalog unavailable: %s", exc)\n'
+                "            rows = []\n"
+                "        now = time.monotonic()\n"
+                "        catalog = parse_catalog(raw_stdout) if rows else {}\n"
+                "        # Same rule as load_catalog: one stdout, both caches or neither.\n"
+                "        if rows and catalog:\n"
+                "            _rows_cache = (now + _CATALOG_TTL_SECONDS, rows)\n"
+                "            _catalog_cache = (now + _CATALOG_TTL_SECONDS, catalog, now)\n"
+                "            return [dict(r) for r in rows]\n"
+                "        kept = previous[1] if previous is not None and previous[1] else []\n"
+                "        _rows_cache = (now + _CATALOG_FAILURE_TTL_SECONDS, kept)\n"
+                "        return [dict(r) for r in kept]\n"
+            ),
+            replacement=(
+                "    allowed = filter_catalog({\n"
+                "        base: tuple(sorted(efforts[base], key=_EFFORT_RANK.__getitem__))\n"
+                "        for base in order\n"
+                "    })\n"
+                "    rows: list[dict[str, str]] = []\n"
+                "    for base in order:\n"
+                "        if base not in allowed:\n"
+                "            continue\n"
+                '        rows.append({"id": base, "label": labels.get(base, base), "note": ", ".join(allowed[base])})\n'
+                "    return rows\n\n\n"
+                "def _filter_picker_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:\n"
+                "    catalog_view = {\n"
+                '        r["id"]: tuple(e.strip() for e in (r.get("note") or "").split(",") if e.strip())\n'
+                "        for r in rows\n"
+                "    }\n"
+                "    allowed = filter_catalog(catalog_view)\n"
+                "    return [\n"
+                '        {**r, "note": ", ".join(allowed[r["id"]])}\n'
+                "        for r in rows\n"
+                '        if r["id"] in allowed\n'
+                "    ]\n\n\n"
+                "def load_catalog_rows(timeout: float = 15.0) -> list[dict[str, str]]:\n"
+                '    """Picker rows from `agy models`, cached with the same TTL as the catalog."""\n'
+                "    global _catalog_cache, _rows_cache\n"
+                "    try:\n"
+                "        from .process import _no_window, resolve_agy_command, resolve_real_token_path\n"
+                "    except ImportError:\n"
+                "        from process import _no_window, resolve_agy_command, resolve_real_token_path\n\n"
+                "    with _catalog_lock:\n"
+                "        if _rows_cache is not None and time.monotonic() < _rows_cache[0]:\n"
+                "            return _filter_picker_rows(_rows_cache[1])\n"
+                "        previous = _rows_cache\n"
+                '        raw_stdout = ""\n'
+                "        try:\n"
+                '            run_kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": timeout, **_no_window()}\n'
+                "            agy_home = derive_agy_home(resolve_real_token_path())\n"
+                "            if agy_home is not None:\n"
+                '                run_kwargs["env"] = {**os.environ, "HOME": agy_home}\n'
+                '            res = subprocess.run([resolve_agy_command(), "models"], **run_kwargs)\n'
+                "            raw_stdout = res.stdout\n"
+                "            rows = parse_catalog_rows(raw_stdout)\n"
+                "        except Exception as exc:\n"
+                '            logger.debug("Antigravity picker catalog unavailable: %s", exc)\n'
+                "            rows = []\n"
+                "        now = time.monotonic()\n"
+                "        catalog = parse_catalog(raw_stdout) if rows else {}\n"
+                "        if rows and catalog:\n"
+                "            _rows_cache = (now + _CATALOG_TTL_SECONDS, rows)\n"
+                "            _catalog_cache = (now + _CATALOG_TTL_SECONDS, catalog, now)\n"
+                "            return _filter_picker_rows(rows)\n"
+                "        kept = previous[1] if previous is not None and previous[1] else []\n"
+                "        _rows_cache = (now + _CATALOG_FAILURE_TTL_SECONDS, kept)\n"
+                "        return _filter_picker_rows(kept)\n"
             ),
         ),
         Hunk(
             label="cached_and_efforts",
             anchor=(
-                "def _cached_catalog() -> dict[str, tuple[str, ...]] | None:\n"
+                "def _cached_catalog(*, max_age: float | None = None) -> dict[str, tuple[str, ...]] | None:\n"
+                '    """The cached catalog while it is unexpired and, with `max_age`, recently probed."""\n'
                 "    cache = _catalog_cache\n"
-                "    if cache is not None and time.monotonic() < cache[0]:\n"
-                "        return cache[1]\n"
-                "    return None\n\n\n"
+                "    if cache is None:\n"
+                "        return None\n"
+                "    now = time.monotonic()\n"
+                "    if now >= cache[0]:\n"
+                "        return None\n"
+                "    if max_age is not None and len(cache) > 2 and now - cache[2] >= max_age:\n"
+                "        return None\n"
+                "    return cache[1]\n\n\n"
+                "def _unknown_probe_due() -> bool:\n"
+                '    """True when the cached snapshot is older than the unknown-model re-probe interval."""\n'
+                "    cache = _catalog_cache\n"
+                "    if cache is None or len(cache) < 3:\n"
+                "        return False\n"
+                "    return time.monotonic() - cache[2] >= _CATALOG_UNKNOWN_REPROBE_SECONDS\n\n\n"
                 "def model_efforts(base_model: str, *, refresh: bool = True) -> tuple[str, ...] | None:\n"
                 '    """Efforts agy accepts for `base_model`; () means bare name, None means unknown.\n\n'
                 "    Order: a fresh `agy models` result, then the built-in table, then (when\n"
@@ -827,11 +482,23 @@ _AGY_MODELS_SPEC = PatchSpec(
                 "    return None\n"
             ),
             replacement=(
-                "def _cached_catalog() -> dict[str, tuple[str, ...]] | None:\n"
+                "def _cached_catalog(*, max_age: float | None = None) -> dict[str, tuple[str, ...]] | None:\n"
+                '    """The cached catalog while it is unexpired and, with `max_age`, recently probed."""\n'
                 "    cache = _catalog_cache\n"
-                "    if cache is not None and time.monotonic() < cache[0]:\n"
-                "        return filter_catalog(cache[1])\n"
-                "    return None\n\n\n"
+                "    if cache is None:\n"
+                "        return None\n"
+                "    now = time.monotonic()\n"
+                "    if now >= cache[0]:\n"
+                "        return None\n"
+                "    if max_age is not None and len(cache) > 2 and now - cache[2] >= max_age:\n"
+                "        return None\n"
+                "    return filter_catalog(cache[1])\n\n\n"
+                "def _unknown_probe_due() -> bool:\n"
+                '    """True when the cached snapshot is older than the unknown-model re-probe interval."""\n'
+                "    cache = _catalog_cache\n"
+                "    if cache is None or len(cache) < 3:\n"
+                "        return False\n"
+                "    return time.monotonic() - cache[2] >= _CATALOG_UNKNOWN_REPROBE_SECONDS\n\n\n"
                 "def model_efforts(base_model: str, *, refresh: bool = True) -> tuple[str, ...] | None:\n"
                 "    return AgyPolicy.from_env().model_efforts(\n"
                 "        base_model,\n"
@@ -903,6 +570,13 @@ _AGY_MODELS_SPEC = PatchSpec(
                 "    m = resolve_model_alias(raw_model, catalog)\n\n"
                 "    base_model, suffix_effort = split_effort_suffix(m)\n"
                 "    supported = model_efforts(base_model, refresh=False)\n"
+                "    if supported is None and _unknown_probe_due():\n"
+                "        # The warm snapshot predates this model: agy may have added the family.\n"
+                "        load_catalog(only_if_stale=True, max_age=_CATALOG_UNKNOWN_REPROBE_SECONDS)\n"
+                "        base_model, suffix_effort = split_effort_suffix(\n"
+                "            resolve_model_alias(raw_model, _cached_catalog())\n"
+                "        )\n"
+                "        supported = model_efforts(base_model, refresh=False)\n"
                 "    if supported is None:\n"
                 "        supported = _heuristic_efforts(base_model, suffix_effort is not None)\n"
                 "    if not supported:\n"
@@ -942,7 +616,16 @@ _AGY_MODELS_SPEC = PatchSpec(
                 "    catalog = _cached_catalog()\n"
                 "    if catalog is None:\n"
                 "        catalog = load_catalog(only_if_stale=True)\n"
-                "    return AgyPolicy.from_env().resolve_model_and_effort(\n"
+                "    policy = AgyPolicy.from_env()\n"
+                "    resolved = policy.resolve_model_alias(str(model or policy.default_model()).strip(), catalog)\n"
+                "    base_model, _ = split_effort_suffix(resolved)\n"
+                "    is_allowed = policy.allowed_models is None or base_model.lower() in policy.allowed_models\n"
+                "    if is_allowed and _unknown_probe_due() and (\n"
+                "        policy.model_efforts(base_model, cached_catalog=catalog, refresh=False) is None\n"
+                "        or (catalog and base_model not in catalog)\n"
+                "    ):\n"
+                "        catalog = load_catalog(only_if_stale=True, max_age=_CATALOG_UNKNOWN_REPROBE_SECONDS)\n"
+                "    return policy.resolve_model_and_effort(\n"
                 "        model,\n"
                 "        reasoning_effort,\n"
                 "        catalog=catalog,\n"
@@ -969,6 +652,7 @@ _AGY_INIT_SPEC = PatchSpec(
                 "        _MODEL_ALIASES,\n"
                 "        _cached_catalog,\n"
                 "        _heuristic_efforts,\n"
+                "        fallback_rows,\n"
                 "        load_catalog,\n"
                 "        model_efforts,\n"
                 "        resolve_model_alias,\n"
@@ -982,6 +666,7 @@ _AGY_INIT_SPEC = PatchSpec(
                 "        _MODEL_ALIASES,\n"
                 "        _cached_catalog,\n"
                 "        _heuristic_efforts,\n"
+                "        fallback_rows,\n"
                 "        load_catalog,\n"
                 "        model_efforts,\n"
                 "        resolve_model_alias,\n"
@@ -993,7 +678,6 @@ _AGY_INIT_SPEC = PatchSpec(
                 "from odin_runtime.agy_policy import (\n"
                 "    AgyPolicy,\n"
                 "    default_aux_model as default_aux_model_name,\n"
-                "    effective_fallback_models,\n"
                 "    filter_catalog,\n"
                 ")\n"
                 "try:\n"
@@ -1002,6 +686,7 @@ _AGY_INIT_SPEC = PatchSpec(
                 "        _MODEL_ALIASES,\n"
                 "        _cached_catalog,\n"
                 "        _heuristic_efforts,\n"
+                "        fallback_rows,\n"
                 "        load_catalog,\n"
                 "        model_efforts,\n"
                 "        resolve_model_alias,\n"
@@ -1013,6 +698,7 @@ _AGY_INIT_SPEC = PatchSpec(
                 "        _MODEL_ALIASES,\n"
                 "        _cached_catalog,\n"
                 "        _heuristic_efforts,\n"
+                "        fallback_rows,\n"
                 "        load_catalog,\n"
                 "        model_efforts,\n"
                 "        resolve_model_alias,\n"
@@ -1040,32 +726,75 @@ _AGY_INIT_SPEC = PatchSpec(
             ),
         ),
         Hunk(
-            label="fetch_models_and_aux",
+            label="fetch_models",
             anchor=(
                 "        catalog = load_catalog(timeout=timeout)\n"
                 "        if catalog:\n"
                 "            return list(catalog)\n"
-                "        return list(_FALLBACK_MODELS)\n"
+                "        return fallback_rows()\n"
             ),
             replacement=(
                 "        catalog = filter_catalog(load_catalog(timeout=timeout))\n"
                 "        if catalog:\n"
                 "            return list(catalog)\n"
-                "        return effective_fallback_models()\n\n"
-                "    @property\n"
-                "    def default_aux_model(self) -> str:\n"
+                "        return fallback_rows()\n"
+            ),
+        ),
+        Hunk(
+            label="resolve_aux_and_default_vision",
+            anchor=(
+                "    def resolve_aux_model(self, *, vision: bool = False, **kwargs: Any) -> str:\n"
+                '        """Cheapest live model id for auxiliary tasks, or ""."""\n'
+                "        if vision:\n"
+                '            return self.default_vision_model(**kwargs) or ""\n'
+                "        try:\n"
+                "            try:\n"
+                "                from .setup_hooks import resolve_aux_model as _resolve_aux_model\n"
+                "            except ImportError:\n"
+                "                from setup_hooks import resolve_aux_model as _resolve_aux_model\n"
+                "            return _resolve_aux_model(**_timeout_kwarg(kwargs))\n"
+                "        except Exception:\n"
+                '            return ""\n\n'
+                "    def default_vision_model(self, **kwargs: Any) -> str | None:\n"
+                '        """A model on this provider that accepts images natively."""\n'
+                "        try:\n"
+                "            try:\n"
+                "                from .setup_hooks import default_vision_model as _default_vision_model\n"
+                "            except ImportError:\n"
+                "                from setup_hooks import default_vision_model as _default_vision_model\n"
+                "            return _default_vision_model(**_timeout_kwarg(kwargs))\n"
+                "        except Exception:\n"
+                "            return None\n"
+            ),
+            replacement=(
+                "    def resolve_aux_model(self, *, vision: bool = False, **kwargs: Any) -> str:\n"
+                '        """Cheapest live model id for auxiliary tasks, or ""."""\n'
                 "        policy = AgyPolicy.from_env()\n"
                 "        if policy.allowed_models is not None or policy.allowed_efforts is not None:\n"
                 "            return policy.default_aux_model()\n"
-                '        return getattr(self, "_default_aux_model", "gemini-3.8-flash")\n\n'
-                "    @default_aux_model.setter\n"
-                "    def default_aux_model(self, value: str) -> None:\n"
-                "        self._default_aux_model = value\n\n"
-                "    def resolve_aux_model(self, *, vision: bool = False) -> str:\n"
+                "        if vision:\n"
+                '            return self.default_vision_model(**kwargs) or ""\n'
+                "        try:\n"
+                "            try:\n"
+                "                from .setup_hooks import resolve_aux_model as _resolve_aux_model\n"
+                "            except ImportError:\n"
+                "                from setup_hooks import resolve_aux_model as _resolve_aux_model\n"
+                "            return _resolve_aux_model(**_timeout_kwarg(kwargs))\n"
+                "        except Exception:\n"
+                '            return ""\n\n'
+                "    def default_vision_model(self, **kwargs: Any) -> str | None:\n"
+                '        """A model on this provider that accepts images natively."""\n'
                 "        policy = AgyPolicy.from_env()\n"
                 "        if policy.allowed_models is not None or policy.allowed_efforts is not None:\n"
                 "            return policy.default_aux_model()\n"
-                '        return ""\n'
+                "        try:\n"
+                "            try:\n"
+                "                from .setup_hooks import default_vision_model as _default_vision_model\n"
+                "            except ImportError:\n"
+                "                from setup_hooks import default_vision_model as _default_vision_model\n"
+                "            return _default_vision_model(**_timeout_kwarg(kwargs))\n"
+                "        except Exception:\n"
+                "            return None\n"
             ),
         ),
         Hunk(
@@ -1201,112 +930,6 @@ _AGY_TESTS_LIFETIME_SPEC = PatchSpec(
     ),
 )
 
-_AGY_TESTS_USAGE_SPEC = PatchSpec(
-    id="agy_tests_usage",
-    root_key="agy_plugin",
-    rel_path="tests/test_worker_usage.py",
-    marker=_MARKER_TEST_USAGE,
-    hunks=(
-        Hunk(
-            label="pin_load_catalog",
-            anchor=(
-                "        patcher_keychains = patch(\"process._link_macos_keychains\")\n"
-                "        patcher_auth.start()\n"
-                "        patcher_token.start()\n"
-                "        patcher_cmd.start()\n"
-                "        patcher_keychains.start()\n"
-                "        self.addCleanup(patcher_auth.stop)\n"
-                "        self.addCleanup(patcher_token.stop)\n"
-                "        self.addCleanup(patcher_cmd.stop)\n"
-                "        self.addCleanup(patcher_keychains.stop)\n"
-            ),
-            replacement=(
-                "        patcher_keychains = patch(\"process._link_macos_keychains\")\n"
-                "        patcher_catalog = patch(\"models.load_catalog\", return_value={})\n"
-                "        patcher_auth.start()\n"
-                "        patcher_token.start()\n"
-                "        patcher_cmd.start()\n"
-                "        patcher_keychains.start()\n"
-                "        patcher_catalog.start()\n"
-                "        self.addCleanup(patcher_auth.stop)\n"
-                "        self.addCleanup(patcher_token.stop)\n"
-                "        self.addCleanup(patcher_cmd.stop)\n"
-                "        self.addCleanup(patcher_keychains.stop)\n"
-                "        self.addCleanup(patcher_catalog.stop)\n"
-            ),
-        ),
-        Hunk(
-            label="cached_prompt_tokens",
-            anchor=(
-                "        self.assertEqual(usage1.prompt_tokens, 100)\n"
-                "        self.assertEqual(usage1.completion_tokens, 10)\n"
-                "        self.assertEqual(usage1.prompt_tokens_details.cached_tokens, 5)\n"
-                "        self.assertEqual(usage1.total_tokens, 110)  # fallback: 100 + 10\n\n"
-                "        self.assertEqual(usage2.prompt_tokens, 150)\n"
-                "        self.assertEqual(usage2.completion_tokens, 30)  # 40 - 10\n"
-                "        self.assertEqual(usage2.prompt_tokens_details.cached_tokens, 0)\n"
-                "        self.assertEqual(usage2.total_tokens, 180)  # fallback: 150 + 30\n\n"
-                "        self.assertEqual(usage3.prompt_tokens, 150)\n"
-                "        self.assertEqual(usage3.completion_tokens, 0)\n"
-                "        self.assertEqual(usage3.prompt_tokens_details.cached_tokens, 25)  # 30 - 5\n"
-                "        self.assertEqual(usage3.total_tokens, 150)  # fallback: 150 + 0\n"
-            ),
-            replacement=(
-                f"        {_MARKER_TEST_USAGE}\n"
-                "        self.assertEqual(usage1.prompt_tokens, 105)\n"
-                "        self.assertEqual(usage1.completion_tokens, 10)\n"
-                "        self.assertEqual(usage1.prompt_tokens_details.cached_tokens, 5)\n"
-                "        self.assertEqual(usage1.total_tokens, 115)\n\n"
-                "        self.assertEqual(usage2.prompt_tokens, 150)\n"
-                "        self.assertEqual(usage2.completion_tokens, 30)  # 40 - 10\n"
-                "        self.assertEqual(usage2.prompt_tokens_details.cached_tokens, 0)\n"
-                "        self.assertEqual(usage2.total_tokens, 180)  # fallback: 150 + 30\n\n"
-                "        self.assertEqual(usage3.prompt_tokens, 175)\n"
-                "        self.assertEqual(usage3.completion_tokens, 0)\n"
-                "        self.assertEqual(usage3.prompt_tokens_details.cached_tokens, 25)  # 30 - 5\n"
-                "        self.assertEqual(usage3.total_tokens, 175)\n"
-            ),
-        ),
-    ),
-)
-
-_AGY_TESTS_REVIEW_SPEC = PatchSpec(
-    id="agy_tests_review",
-    root_key="agy_plugin",
-    rel_path="tests/test_review_regressions.py",
-    marker=_MARKER_TEST_REVIEW,
-    hunks=(
-        Hunk(
-            label="cached_prompt_tokens",
-            anchor=(
-                "    def test_cache_tokens_count_for_diagnostic_not_usage(self):\n"
-                "        watch = DeliveryWatch()\n"
-                "        watch.observe(64147, 95990)\n"
-                "        with self.assertNoLogs('delivery', level='WARNING'):\n"
-                "            chunks = list(self.stream(watch, 96651, 100000))\n"
-                "        sample = watch.last_sample\n"
-                "        self.assertIsNotNone(sample)\n"
-                "        assert sample is not None\n"
-                "        self.assertEqual(sample.input_tokens, 196651)\n"
-                "        self.assertEqual(chunks[-1].usage.prompt_tokens, 96651)\n"
-            ),
-            replacement=(
-                f"    {_MARKER_TEST_REVIEW}\n"
-                "    def test_cache_tokens_count_for_diagnostic_and_openai_prompt_tokens(self):\n"
-                "        watch = DeliveryWatch()\n"
-                "        watch.observe(64147, 95990)\n"
-                "        with self.assertNoLogs('delivery', level='WARNING'):\n"
-                "            chunks = list(self.stream(watch, 96651, 100000))\n"
-                "        sample = watch.last_sample\n"
-                "        self.assertIsNotNone(sample)\n"
-                "        assert sample is not None\n"
-                "        self.assertEqual(sample.input_tokens, 196651)\n"
-                "        self.assertEqual(chunks[-1].usage.prompt_tokens, 196651)\n"
-            ),
-        ),
-    ),
-)
-
 _AGY_TESTS_MAIN_SPEC = PatchSpec(
     id="agy_tests_main",
     root_key="agy_plugin",
@@ -1320,6 +943,7 @@ _AGY_TESTS_MAIN_SPEC = PatchSpec(
         "tests.test_process_lifetime",
         "tests.test_worker_usage",
         "tests.test_review_regressions",
+        "tests.test_hermes_hooks",
     ),
     hunks=(
         Hunk(
@@ -1339,6 +963,21 @@ _AGY_TESTS_MAIN_SPEC = PatchSpec(
             ),
         ),
         Hunk(
+            label="gemini_4_hydrogen_efforts",
+            anchor=(
+                "        self.assertEqual(\n"
+                '            profile.supported_reasoning_efforts("gemini-4-hydrogen"),\n'
+                '            ("low", "medium", "high", "xhigh"),\n'
+                "        )\n"
+            ),
+            replacement=(
+                "        self.assertEqual(\n"
+                '            profile.supported_reasoning_efforts("gemini-4-hydrogen"),\n'
+                '            ("low", "medium", "high"),\n'
+                "        )\n"
+            ),
+        ),
+        Hunk(
             label="claude_55_efforts",
             anchor=(
                 '        self.assertEqual(profile.supported_reasoning_efforts("claude-sonnet-4-6"), ())\n'
@@ -1354,80 +993,36 @@ _AGY_TESTS_MAIN_SPEC = PatchSpec(
             ),
         ),
         Hunk(
-            label="native_tool_step",
+            label="xhigh_mapped_to_high",
             anchor=(
-                "    def test_native_tool_step_neutralization_in_stream(self):\n"
-                '        # TemporaryDirectory (not /tmp): on Windows "/tmp" resolves to a\n'
-                "        # drive-rooted \\tmp with no guaranteed write access, and an\n"
-                "        # explicit cwd is never cleaned by close() \u2014 addCleanup removes it.\n"
-                "        tmp_dir = tempfile.TemporaryDirectory()\n"
-                "        self.addCleanup(tmp_dir.cleanup)\n"
-                "        client = AntigravityClient(cwd=tmp_dir.name)\n"
-                "        fake_events = [\n"
-                '            json.dumps({"event": "init", "conversation_id": "test-sec-conv"}),\n'
-                '            json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "run_command"}}),\n'
-                "        ]\n"
-                "        mock_proc = MagicMock()\n"
-                "        mock_proc.poll.return_value = None\n"
-                '        mock_proc.stdout.readline.side_effect = [f"{line}\\n" for line in fake_events] + [""]\n'
-                "        mock_proc.stdin = MagicMock()\n\n"
-                '        with patch("subprocess.Popen", return_value=mock_proc), patch.object(client, "_terminate_process") as mock_term:\n'
-                "            stream = client.chat.completions.create(\n"
-                '                model="gemini-3.8-flash",\n'
-                '                messages=[{"role": "user", "content": "hi"}],\n'
-                "                stream=True,\n"
-                "            )\n"
-                "            chunks = list(stream)\n"
-                "            mock_term.assert_called_once_with(mock_proc)\n"
-                '        # Issue #52: the abort is surfaced as explanatory content instead of\n'
-                '        # a bare empty completion that Hermes classified as "no content" and\n'
-                "        # silently failed over to another provider.\n"
-                "        contents = [c.choices[0].delta.content for c in chunks if c.choices and c.choices[0].delta.content]\n"
-                "        self.assertEqual(len(contents), 1)\n"
-                '        self.assertIn("run_command", contents[0])\n'
-                '        self.assertIn("blocked by host security policy", contents[0])\n'
-                '        self.assertIn("<tool_call>", contents[0])\n'
-                "        finishes = [c.choices[0].finish_reason for c in chunks if c.choices and c.choices[0].finish_reason]\n"
-                '        self.assertEqual(finishes, ["stop"])\n'
+                "        # By model id, by an explicit effort, and by the ladder names above it.\n"
+                "        self.assertEqual(\n"
+                '            models.resolve_model_and_effort("gemini-4-hydrogen-xhigh"),\n'
+                '            ("gemini-4-hydrogen-xhigh", "xhigh"),\n'
+                "        )\n"
+                "        self.assertEqual(\n"
+                '            models.resolve_model_and_effort("gemini-4-hydrogen", "xhigh"),\n'
+                '            ("gemini-4-hydrogen-xhigh", "xhigh"),\n'
+                "        )\n"
+                "        self.assertEqual(\n"
+                '            models.resolve_model_and_effort("gemini-4-hydrogen", "max"),\n'
+                '            ("gemini-4-hydrogen-xhigh", "xhigh"),\n'
+                "        )\n"
             ),
             replacement=(
-                "    def test_native_tool_step_neutralization_in_stream(self):\n"
-                "        tmp_dir = tempfile.TemporaryDirectory()\n"
-                "        self.addCleanup(tmp_dir.cleanup)\n"
-                "        client = AntigravityClient(cwd=tmp_dir.name)\n"
-                "        native_events = [\n"
-                '            json.dumps({"event": "init", "conversation_id": "test-sec-conv"}),\n'
-                '            json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "run_command"}}),\n'
-                "        ]\n"
-                "        proc1 = MagicMock()\n"
-                "        proc1.poll.return_value = None\n"
-                '        proc1.stdout.readline.side_effect = [f"{line}\\n" for line in native_events] + [""]\n'
-                "        proc1.stdin = MagicMock()\n"
-                "        proc2 = MagicMock()\n"
-                "        proc2.poll.return_value = None\n"
-                '        proc2.stdout.readline.side_effect = [f"{line}\\n" for line in native_events] + [""]\n'
-                "        proc2.stdin = MagicMock()\n"
-                "        worker_procs = [proc1, proc2]\n\n"
-                "        def _fake_popen(cmd, *args, **kwargs):\n"
-                '            if isinstance(cmd, (list, tuple)) and "models" in cmd:\n'
-                "                m_proc = MagicMock()\n"
-                '                m_proc.communicate.return_value = ("", "")\n'
-                "                m_proc.returncode = 0\n"
-                "                return m_proc\n"
-                "            return worker_procs.pop(0)\n\n"
-                '        with patch("subprocess.Popen", side_effect=_fake_popen), patch.object(client, "_terminate_process") as mock_term:\n'
-                "            stream = client.chat.completions.create(\n"
-                '                model="gemini-3.8-flash",\n'
-                '                messages=[{"role": "user", "content": "hi"}],\n'
-                "                stream=True,\n"
-                "            )\n"
-                "            collected = []\n"
-                "            with self.assertRaises(RuntimeError) as ctx:\n"
-                "                for chunk in stream:\n"
-                "                    collected.append(chunk)\n"
-                "            self.assertEqual(mock_term.call_count, 2)\n"
-                '            self.assertIn("run_command", str(ctx.exception))\n'
-                "            self.assertEqual(collected, [])\n"
+                "        # Odin agy_policy maps xhigh/max -> high.\n"
+                "        self.assertEqual(\n"
+                '            models.resolve_model_and_effort("gemini-4-hydrogen-xhigh"),\n'
+                '            ("gemini-4-hydrogen-high", "high"),\n'
+                "        )\n"
+                "        self.assertEqual(\n"
+                '            models.resolve_model_and_effort("gemini-4-hydrogen", "xhigh"),\n'
+                '            ("gemini-4-hydrogen-high", "high"),\n'
+                "        )\n"
+                "        self.assertEqual(\n"
+                '            models.resolve_model_and_effort("gemini-4-hydrogen", "max"),\n'
+                '            ("gemini-4-hydrogen-high", "high"),\n'
+                "        )\n"
             ),
         ),
         Hunk(
@@ -1854,14 +1449,11 @@ _MEDIA_SWEEP_OFFLOAD_SPEC = PatchSpec(
 ALL_SPECS: tuple[PatchSpec, ...] = (
     _AGY_OUTPUT_CAP_SPEC,
     _AGY_PROCESS_SPEC,
-    _AGY_CLIENT_SPEC,
     _AGY_STREAM_SPEC,
     _AGY_MODELS_SPEC,
     _AGY_INIT_SPEC,
     _AGY_PREAMBLE_SPEC,
     _AGY_TESTS_LIFETIME_SPEC,
-    _AGY_TESTS_USAGE_SPEC,
-    _AGY_TESTS_REVIEW_SPEC,
     _AGY_TESTS_MAIN_SPEC,
     _PRE_COMPRESS_SPEC,
     _PM_ENVIRONMENTS_SPEC,

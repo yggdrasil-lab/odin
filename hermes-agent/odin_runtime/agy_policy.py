@@ -14,7 +14,7 @@ DEFAULT_BASE_MODEL = "gemini-3.8-flash"
 RECOGNIZED_EFFORTS: frozenset[str] = frozenset(
     {"none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 )
-EFFORT_RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2}
+EFFORT_RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2, "xhigh": 3}
 EFFORT_SUFFIXES: tuple[tuple[str, str], ...] = (
     ("-xhigh", "high"),
     ("-high", "high"),
