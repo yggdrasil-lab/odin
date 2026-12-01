@@ -1,11 +1,11 @@
-"""Antigravity stream usage accounting, native-tool retry policy, and output-cap detection."""
+"""Antigravity stream usage accounting and output-cap detection."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass
 import os
-from typing import Any, Literal
+from typing import Any
 
 _OUTPUT_CAP_PHRASES: tuple[str, ...] = (
     "output token limit",
@@ -24,16 +24,6 @@ class UsageSnapshot:
     prompt_tokens: int
     total_tokens: int
     raw_total_tokens: int
-
-
-@dataclass(frozen=True)
-class NativeToolDecision:
-    """Deterministic decision for handling an unauthorized native tool step."""
-
-    action: Literal["retry", "fail"]
-    tool_name: str
-    correction_prompt: str
-    error_message: str
 
 
 def account_usage(
@@ -58,29 +48,6 @@ def account_usage(
         prompt_tokens=prompt_tokens,
         total_tokens=total_tokens,
         raw_total_tokens=raw_total,
-    )
-
-
-def native_tool_decision(
-    tool: str,
-    *,
-    retry_used: bool,
-    has_output: bool,
-    has_tools: bool,
-) -> NativeToolDecision:
-    """Decide whether to retry a native tool step once or fail fast with RuntimeError."""
-    tool_name = str(tool or "")
-    correction = _build_native_tool_correction(tool_name, has_tools=has_tools)
-    error_message = (
-        f"Antigravity attempted native tool invocation '{tool_name}' "
-        "(blocked by host security policy; retry using <tool_call> XML block)"
-    )
-    action: Literal["retry", "fail"] = "retry" if (not retry_used and not has_output) else "fail"
-    return NativeToolDecision(
-        action=action,
-        tool_name=tool_name,
-        correction_prompt=correction,
-        error_message=error_message,
     )
 
 
@@ -143,22 +110,4 @@ def _account_worker_delta(
         prompt_tokens=prompt_tokens,
         total_tokens=total_tokens,
         raw_total_tokens=raw_total,
-    )
-
-
-def _build_native_tool_correction(tool_name: str, *, has_tools: bool) -> str:
-    if has_tools:
-        return (
-            "\n\n### CORRECTION: USE <tool_call> XML BLOCKS ONLY\n"
-            f"Your previous attempt invoked Antigravity's built-in tool '{tool_name}', "
-            "which was killed immediately by host security policy without executing.\n"
-            "Do NOT call Antigravity native tools. Emit ONLY a "
-            '<tool_call>{"name": "...", "arguments": {...}}</tool_call> '
-            "XML block using the declared host tools above."
-        )
-    return (
-        "\n\n### CORRECTION: DO NOT INVOKE NATIVE TOOLS\n"
-        f"Your previous attempt invoked Antigravity's built-in tool '{tool_name}', "
-        "which was killed immediately by host security policy without executing.\n"
-        "Do NOT call Antigravity native tools. Answer directly with plain text."
     )

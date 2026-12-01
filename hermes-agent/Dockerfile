@@ -41,7 +41,7 @@ RUN mkdir -p /opt/agy \
 # time. Model-provider plugins are instead discovered unconditionally from the
 # bundled image path (<repo>/plugins/model-providers/<name>/), so pin-install the
 # plugin there. The sha is the one pinned by the official plugin catalog.
-ARG ANTIGRAVITY_PLUGIN_SHA=f1c1a8ccc5a560b8d5926e2b7e4b544d272d2dd2
+ARG ANTIGRAVITY_PLUGIN_SHA=6f80aefff442c1b2eb578480fb444243548d7e07
 RUN git clone --quiet https://github.com/soyelmismo/hermes-antigravity-subscription /tmp/agy-plugin \
     && git -C /tmp/agy-plugin checkout --quiet "${ANTIGRAVITY_PLUGIN_SHA}" \
     && mkdir -p /opt/hermes/plugins/model-providers/antigravity-subscription-directsdk \
@@ -53,7 +53,7 @@ RUN git clone --quiet https://github.com/soyelmismo/hermes-antigravity-subscript
 # Install the TypeSafe Jev smart-approval model-provider plugin into the image layer.
 # Registers provider 'typesafe-jev' for auxiliary.approval under approvals.mode: smart.
 # Evaluates command review with 6 typed questions in parallel at sub-$0.0001 per check.
-ARG JEV_APPROVALS_PLUGIN_SHA=530fdb006f1637f9771ccf24049bf6588485c871
+ARG JEV_APPROVALS_PLUGIN_SHA=fb5e5ba8052d74eb980420b8594981961f67cfeb
 RUN git clone --quiet https://github.com/anpicasso/hermes-jev-approvals /tmp/jev-plugin \
     && git -C /tmp/jev-plugin checkout --quiet "${JEV_APPROVALS_PLUGIN_SHA}" \
     && mkdir -p /opt/hermes/plugins/model-providers/jev-approvals \
