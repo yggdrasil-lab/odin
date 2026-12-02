@@ -353,6 +353,13 @@ class TestMinimalHermesConfig(unittest.TestCase):
         self.assertGreater(gw_touch, gw_chmod, "gateway branch must create .no-bundled-skills after chmod 755")
         self.assertGreater(gw_exec, gw_touch, "gateway marker must precede hermes gateway run")
 
+    def test_config_template_disables_legacy_kanban_gateway_watchers(self) -> None:
+        text = (ODIN_ROOT / "config" / "hermes" / "config.yaml.template").read_text(encoding="utf-8")
+        kanban_section = _extract_top_level_yaml_section(text, "kanban")
+        self.assertTrue(kanban_section, "config.yaml.template must define top-level kanban section")
+        self.assertRegex(kanban_section, r"(?m)^\s*dispatch_in_gateway:\s*false\s*$")
+        self.assertRegex(kanban_section, r"(?m)^\s*notify_in_gateway:\s*false\s*$")
+
 
 if __name__ == "__main__":
     unittest.main()
