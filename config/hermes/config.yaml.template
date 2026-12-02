@@ -314,5 +314,10 @@ platform_toolsets:
     - skills
     - terminal
 
-
+# =============================================================================
+# Legacy Built-in Kanban Watchers (Disabled - Vault-Backed Antigravity Kanban)
+# =============================================================================
+kanban:
+  dispatch_in_gateway: false
+  notify_in_gateway: false
 
