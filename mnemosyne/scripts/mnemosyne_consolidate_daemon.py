@@ -139,7 +139,7 @@ class LLMCaller:
                 f"LLM extraction is enabled but missing required environment variable(s): {', '.join(missing)}"
             )
 
-    def complete(self, prompt: str, max_tokens: int = 4096, temperature: float = 0.1) -> str:
+    def complete(self, prompt: str, max_tokens: int = 4096, temperature: float = 0.1, reasoning_effort: str = "low") -> str:
         """Calls the configured chat completions endpoint and returns assistant text."""
         payload = {
             "model": self.model,
@@ -155,6 +155,7 @@ class LLMCaller:
             ],
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "reasoning_effort": reasoning_effort,
         }
         req = urllib.request.Request(
             self.endpoint,

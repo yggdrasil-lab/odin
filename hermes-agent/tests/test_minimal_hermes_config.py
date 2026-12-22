@@ -202,6 +202,9 @@ class TestMinimalHermesConfig(unittest.TestCase):
             self.assertIn(f"model: {expected_anchor}", block, alias)
             self.assertIn("api_key: os.environ/GEMINI_API_KEY", block, alias)
 
+        litellm_sec = _extract_top_level_yaml_section(text, "litellm_settings")
+        self.assertRegex(litellm_sec, r"(?m)^\s*drop_params:\s*true\s*$")
+
         router_sec = _extract_top_level_yaml_section(text, "router_settings")
         self.assertRegex(router_sec, r"(?ms)gemini-4-hydrogen:\s*-\s*gemini-3\.5-flash-lite\s*-\s*agent-loop-deepseek")
 
