@@ -26,7 +26,8 @@ def resolve_db_path() -> str:
     if env_path and os.path.isfile(env_path):
         return env_path
     candidates = [
-        "/opt/data/.hermes/mnemosyne/data/mnemosyne.db",  # Hermes container
+        "/opt/data/data/mnemosyne.db",                      # Standalone odin_mnemosyne container
+        "/opt/data/.hermes/mnemosyne/data/mnemosyne.db",  # Hermes container (Phase 1)
         "/opt/odin/mnemosyne/data/mnemosyne.db",          # Gaia host
     ]
     for c in candidates:

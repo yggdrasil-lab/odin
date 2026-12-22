@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for mnemosyne-dashboard/patch_sqlite_vec.py."""
+"""Unit tests for mnemosyne/patch_sqlite_vec.py."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 ODIN_ROOT = Path(__file__).resolve().parents[2]
-DASHBOARD_DIR = ODIN_ROOT / "mnemosyne-dashboard"
+DASHBOARD_DIR = ODIN_ROOT / "mnemosyne"
 if str(DASHBOARD_DIR) not in sys.path:
     sys.path.insert(0, str(DASHBOARD_DIR))
 

@@ -243,20 +243,29 @@ services:
         - "homepage.href=https://huginn.${DOMAIN_NAME}"
         - "homepage.description=Hermes Agent Web UI"
 
-  mnemosyne-dashboard:
-    image: ${REGISTRY_PREFIX}mnemosyne-dashboard:${STACK_NAME}
+  mnemosyne:
+    image: ${REGISTRY_PREFIX}mnemosyne:${STACK_NAME}
     build:
-      context: ./mnemosyne-dashboard
+      context: ./mnemosyne
       dockerfile: Dockerfile
     volumes:
       # Mount the Mnemosyne host directory for SQLite WAL shared-memory coordination
       - /opt/odin/mnemosyne:/opt/data
     environment:
-      - PYTHONUNBUFFERED=1
-      - MNEMOSYNE_DASHBOARD_PORT=8080
-      - MNEMOSYNE_DASHBOARD_DB=/opt/data/data/mnemosyne.db
-      - MNEMOSYNE_DASHBOARD_HOST=0.0.0.0
-      - TZ=Pacific/Auckland
+      PYTHONUNBUFFERED: "1"
+      TZ: Pacific/Auckland
+      MNEMOSYNE_DASHBOARD_PORT: "8080"
+      MNEMOSYNE_DASHBOARD_DB: /opt/data/data/mnemosyne.db
+      MNEMOSYNE_DASHBOARD_HOST: 0.0.0.0
+      MNEMOSYNE_DB_PATH: /opt/data/data/mnemosyne.db
+      MNEMOSYNE_DATA_DIR: /opt/data/data
+      MNEMOSYNE_LLM_ENABLED: ${MNEMOSYNE_LLM_ENABLED}
+      MNEMOSYNE_LLM_BASE_URL: ${MNEMOSYNE_LLM_BASE_URL}
+      MNEMOSYNE_LLM_API_KEY: ${MUNINN_MASTER_KEY}
+      MNEMOSYNE_LLM_MODEL: ${MNEMOSYNE_LLM_MODEL}
+      MNEMOSYNE_MCP_TOKEN: ${MNEMOSYNE_MCP_TOKEN}
+      MNEMOSYNE_MCP_ALLOWED_HOSTS: ${MNEMOSYNE_MCP_ALLOWED_HOSTS}
+      DISCORD_INFO_WEBHOOK_URL: ${DISCORD_INFO_WEBHOOK_URL}
     networks:
       - aether-net
       - internal
@@ -278,7 +287,14 @@ services:
         - "traefik.http.routers.mnemosyne-db.tls=true"
         - "traefik.http.routers.mnemosyne-db.tls.certresolver=cloudflare"
         - "traefik.http.routers.mnemosyne-db.middlewares=authelia"
+        - "traefik.http.routers.mnemosyne-db.service=mnemosyne-db"
         - "traefik.http.services.mnemosyne-db.loadbalancer.server.port=8080"
+        - "traefik.http.routers.mnemosyne-mcp.rule=Host(`mnemosyne-mcp.${DOMAIN_NAME}`)"
+        - "traefik.http.routers.mnemosyne-mcp.entrypoints=websecure"
+        - "traefik.http.routers.mnemosyne-mcp.tls=true"
+        - "traefik.http.routers.mnemosyne-mcp.tls.certresolver=cloudflare"
+        - "traefik.http.routers.mnemosyne-mcp.service=mnemosyne-mcp"
+        - "traefik.http.services.mnemosyne-mcp.loadbalancer.server.port=8081"
         - "traefik.docker.network=aether-net"
         - "homepage.group=AI Lab"
         - "homepage.name=Mnemosyne Dashboard"
