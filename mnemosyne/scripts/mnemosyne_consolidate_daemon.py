@@ -50,6 +50,9 @@ DISCORD_USER_AGENT = "Yggdrasil-Mnemosyne/1.0 (DiscordBot)"
 DISCORD_API_BASE = "https://discord.com/api/v10"
 DISCORD_MAX_CONTENT_CHARS = 2000
 DISCORD_TIMEOUT_SECONDS = 15
+DISCORD_FORUM_CHANNEL_TYPES = frozenset({15, 16})
+DISCORD_THREAD_TITLE_MAX_CHARS = 100
+DISCORD_ERROR_BODY_MAX_CHARS = 500
 SQL_CHUNK_SIZE = 500
 DEFAULT_REINDEX_BATCH_SIZE = 64
 
@@ -136,7 +139,7 @@ class LLMCaller:
                 f"LLM extraction is enabled but missing required environment variable(s): {', '.join(missing)}"
             )
 
-    def complete(self, prompt: str, max_tokens: int = 1024, temperature: float = 0.1) -> str:
+    def complete(self, prompt: str, max_tokens: int = 4096, temperature: float = 0.1) -> str:
         """Calls the configured chat completions endpoint and returns assistant text."""
         payload = {
             "model": self.model,
@@ -164,9 +167,20 @@ class LLMCaller:
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        content = data["choices"][0]["message"]["content"]
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            raise RuntimeError(f"LLM endpoint returned missing choices (model={data.get('model')}).")
+        choice = choices[0]
+        content = (choice.get("message") or {}).get("content")
         if not isinstance(content, str) or not content.strip():
-            raise RuntimeError("LLM endpoint returned empty or non-string content.")
+            usage = data.get("usage") or {}
+            details = usage.get("completion_tokens_details") or {}
+            reasoning_tokens = details.get("reasoning_tokens")
+            raise RuntimeError(
+                "LLM endpoint returned empty or non-string content "
+                f"(model={data.get('model')}, finish_reason={choice.get('finish_reason')}, "
+                f"reasoning_tokens={reasoning_tokens})."
+            )
         return content.strip()
 
 
@@ -718,30 +732,80 @@ def format_discord_summary(report: Dict[str, Any]) -> str:
     )
 
 
+def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
+    """Safely extracts and truncates an HTTP error response body for diagnostics."""
+    try:
+        raw = exc.read()
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if len(text) > DISCORD_ERROR_BODY_MAX_CHARS:
+        return f"{text[: DISCORD_ERROR_BODY_MAX_CHARS - 3]}..."
+    return text
+
+
+def _discord_request(
+    url: str,
+    token: str,
+    payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Executes a Discord Bot REST API request and fails loudly with HTTP error bodies."""
+    method = "POST" if payload is not None else "GET"
+    headers = {
+        "Authorization": f"Bot {token}",
+        "User-Agent": DISCORD_USER_AGENT,
+    }
+    data: Optional[bytes] = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT_SECONDS) as resp:
+            status = getattr(resp, "status", 200)
+            if status >= 400:
+                raise RuntimeError(f"Discord API {method} {url} returned HTTP {status}.")
+            raw_body = resp.read()
+    except urllib.error.HTTPError as exc:
+        err_body = _read_http_error_body(exc)
+        detail = f": {err_body}" if err_body else ""
+        raise RuntimeError(f"Discord API {method} {url} returned HTTP {exc.code}{detail}") from exc
+
+    if not raw_body:
+        return {}
+    parsed = json.loads(raw_body.decode("utf-8"))
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _build_discord_thread_title(report: Dict[str, Any]) -> str:
+    """Builds a <=100-char forum thread title for Discord forum/media channels."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    prefix = "Mnemosyne Repair" if report.get("mode", "").startswith("repair_vectors") else "Mnemosyne Dreaming"
+    return f"{prefix} - {today}"[:DISCORD_THREAD_TITLE_MAX_CHARS]
+
+
 def send_discord_notification(
     report: Dict[str, Any],
     bot_token: Optional[str] = None,
     channel_id: Optional[str] = None,
 ) -> None:
-    """Posts a concise Markdown summary to a Discord channel via Bot REST API."""
+    """Posts a concise Markdown summary to a Discord text or forum channel via Bot REST API."""
     token, target_channel = require_discord_bot_config(bot_token, channel_id)
-    target_url = f"{DISCORD_API_BASE}/channels/{target_channel}/messages"
     content = bound_discord_content(format_discord_summary(report))
-    payload = json.dumps({"content": content}).encode("utf-8")
-    req = urllib.request.Request(
-        target_url,
-        data=payload,
-        headers={
-            "Authorization": f"Bot {token}",
-            "Content-Type": "application/json",
-            "User-Agent": DISCORD_USER_AGENT,
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT_SECONDS) as resp:
-        status = getattr(resp, "status", 200)
-        if status >= 400:
-            raise RuntimeError(f"Discord API returned HTTP {status}.")
+    channel_info = _discord_request(f"{DISCORD_API_BASE}/channels/{target_channel}", token)
+    if channel_info.get("type") in DISCORD_FORUM_CHANNEL_TYPES:
+        target_url = f"{DISCORD_API_BASE}/channels/{target_channel}/threads"
+        payload: Dict[str, Any] = {
+            "name": _build_discord_thread_title(report),
+            "message": {"content": content},
+        }
+    else:
+        target_url = f"{DISCORD_API_BASE}/channels/{target_channel}/messages"
+        payload = {"content": content}
+    _discord_request(target_url, token, payload=payload)
 
 
 def print_human_report(report: Dict[str, Any]) -> None:

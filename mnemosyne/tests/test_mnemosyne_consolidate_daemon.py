@@ -13,6 +13,7 @@ import types
 from typing import Any
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 SCRIPTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 if SCRIPTS_DIR not in sys.path:
@@ -277,6 +278,47 @@ class TestMnemosyneConsolidateDaemon(unittest.TestCase):
             daemon.LLMCaller()
         self.assertIn("MNEMOSYNE_LLM_API_KEY", str(ctx.exception))
 
+    def test_llm_caller_complete_default_max_tokens_and_empty_content_diagnostics(self) -> None:
+        captured: dict[str, Any] = {}
+        ok_body = json.dumps(
+            {
+                "model": "memory-extract",
+                "choices": [{"finish_reason": "stop", "message": {"content": "  []  "}}],
+            }
+        ).encode("utf-8")
+
+        def _fake_urlopen_ok(req: Any, timeout: int = 0) -> _FakeResponse:
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return _FakeResponse(body=ok_body, status=200)
+
+        with patch.dict(os.environ, LLM_TEST_ENV, clear=False):
+            caller = daemon.LLMCaller()
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen_ok):
+                result = caller.complete("extract triples")
+
+        self.assertEqual(result, "[]")
+        self.assertEqual(captured["payload"]["max_tokens"], 4096)
+
+        empty_body = json.dumps(
+            {
+                "model": "synthetic-reasoning-model",
+                "choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                "usage": {"completion_tokens_details": {"reasoning_tokens": 1024}},
+            }
+        ).encode("utf-8")
+
+        with patch.dict(os.environ, LLM_TEST_ENV, clear=False):
+            caller = daemon.LLMCaller()
+            with patch("urllib.request.urlopen", return_value=_FakeResponse(body=empty_body, status=200)):
+                with self.assertRaises(RuntimeError) as ctx:
+                    caller.complete("extract triples")
+
+        err = str(ctx.exception)
+        self.assertIn("model=synthetic-reasoning-model", err)
+        self.assertIn("finish_reason=length", err)
+        self.assertIn("reasoning_tokens=1024", err)
+
     def test_repair_vectors_is_idempotent_and_preserves_episodic_links(self) -> None:
         conn = sqlite3.connect(self.db_path)
         conn.execute(
@@ -356,25 +398,40 @@ class TestMnemosyneConsolidateDaemon(unittest.TestCase):
             },
             "latency_ms": 12.3,
         }
-        captured: dict[str, Any] = {}
+        calls: list[dict[str, Any]] = []
 
         def _fake_urlopen(req: Any, timeout: int = 0) -> _FakeResponse:
-            captured["url"] = req.full_url
-            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
-            captured["body"] = json.loads(req.data.decode("utf-8"))
-            captured["timeout"] = timeout
+            calls.append(
+                {
+                    "url": req.full_url,
+                    "method": req.get_method(),
+                    "headers": {k.lower(): v for k, v in req.header_items()},
+                    "body": json.loads(req.data.decode("utf-8")) if req.data else None,
+                    "timeout": timeout,
+                }
+            )
+            if req.get_method() == "GET":
+                return _FakeResponse(body=json.dumps({"id": "100000000000000001", "type": 0}).encode("utf-8"), status=200)
             return _FakeResponse(status=200)
 
         with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
             daemon.send_discord_notification(report, bot_token="bot-tok-test", channel_id="100000000000000001")
 
-        self.assertEqual(captured["url"], "https://discord.com/api/v10/channels/100000000000000001/messages")
-        self.assertEqual(captured["headers"]["authorization"], "Bot bot-tok-test")
-        self.assertEqual(captured["headers"]["content-type"], "application/json")
-        self.assertEqual(captured["headers"]["user-agent"], "Yggdrasil-Mnemosyne/1.0 (DiscordBot)")
-        self.assertEqual(captured["timeout"], 15)
-        self.assertIn("Mnemosyne Dreaming Consolidation", captured["body"]["content"])
-        self.assertLessEqual(len(captured["body"]["content"]), 2000)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["method"], "GET")
+        self.assertEqual(calls[0]["url"], "https://discord.com/api/v10/channels/100000000000000001")
+        self.assertEqual(calls[0]["headers"]["authorization"], "Bot bot-tok-test")
+        self.assertEqual(calls[0]["headers"]["user-agent"], "Yggdrasil-Mnemosyne/1.0 (DiscordBot)")
+        self.assertEqual(calls[0]["timeout"], 15)
+
+        self.assertEqual(calls[1]["method"], "POST")
+        self.assertEqual(calls[1]["url"], "https://discord.com/api/v10/channels/100000000000000001/messages")
+        self.assertEqual(calls[1]["headers"]["authorization"], "Bot bot-tok-test")
+        self.assertEqual(calls[1]["headers"]["content-type"], "application/json")
+        self.assertEqual(calls[1]["headers"]["user-agent"], "Yggdrasil-Mnemosyne/1.0 (DiscordBot)")
+        self.assertEqual(calls[1]["timeout"], 15)
+        self.assertIn("Mnemosyne Dreaming Consolidation", calls[1]["body"]["content"])
+        self.assertLessEqual(len(calls[1]["body"]["content"]), 2000)
 
         oversized = "x" * 2500
         bounded = daemon.bound_discord_content(oversized)
@@ -386,6 +443,62 @@ class TestMnemosyneConsolidateDaemon(unittest.TestCase):
 
         with patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "bot-tok-test", "DISCORD_CHANNEL_INFO_ID": ""}, clear=False):
             self.assertEqual(daemon.main(["--db-path", self.db_path, "--notify-discord"]), 1)
+
+    def test_notify_discord_forum_channel_and_http_error_body(self) -> None:
+        report = {
+            "mode": "commit",
+            "items_processed": 1,
+            "triples_extracted": 2,
+            "facts_created": 1,
+            "facts_updated": 0,
+            "edges_created": 2,
+            "edges_updated": 0,
+            "hygiene_report": {},
+            "latency_ms": 8.4,
+        }
+        calls: list[dict[str, Any]] = []
+
+        def _fake_forum_urlopen(req: Any, timeout: int = 0) -> _FakeResponse:
+            calls.append(
+                {
+                    "url": req.full_url,
+                    "method": req.get_method(),
+                    "body": json.loads(req.data.decode("utf-8")) if req.data else None,
+                    "timeout": timeout,
+                }
+            )
+            if req.get_method() == "GET":
+                return _FakeResponse(body=json.dumps({"id": "100000000000000002", "type": 15}).encode("utf-8"), status=200)
+            return _FakeResponse(body=b'{"id": "thread-1"}', status=201)
+
+        with patch("urllib.request.urlopen", side_effect=_fake_forum_urlopen):
+            daemon.send_discord_notification(report, bot_token="bot-tok-test", channel_id="100000000000000002")
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["method"], "GET")
+        self.assertEqual(calls[1]["method"], "POST")
+        self.assertEqual(calls[1]["url"], "https://discord.com/api/v10/channels/100000000000000002/threads")
+        self.assertTrue(calls[1]["body"]["name"].startswith("Mnemosyne Dreaming - "))
+        self.assertLessEqual(len(calls[1]["body"]["name"]), 100)
+        self.assertIn("Mnemosyne Dreaming Consolidation", calls[1]["body"]["message"]["content"])
+
+        def _fake_http_error(req: Any, timeout: int = 0) -> _FakeResponse:
+            if req.get_method() == "GET":
+                return _FakeResponse(body=json.dumps({"id": "100000000000000002", "type": 15}).encode("utf-8"), status=200)
+            raise urllib.error.HTTPError(
+                req.full_url,
+                400,
+                "Bad Request",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=io.BytesIO(b'{"message": "Invalid Form Body", "code": 50035}'),
+            )
+
+        with patch("urllib.request.urlopen", side_effect=_fake_http_error), self.assertRaises(RuntimeError) as ctx:
+            daemon.send_discord_notification(report, bot_token="bot-tok-test", channel_id="100000000000000002")
+
+        err = str(ctx.exception)
+        self.assertIn("HTTP 400", err)
+        self.assertIn("Invalid Form Body", err)
 
 
 if __name__ == "__main__":
