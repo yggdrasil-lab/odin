@@ -1,4 +1,4 @@
-FROM nousresearch/hermes-agent:stable
+FROM nousresearch/hermes-agent:stable@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
 
 USER root
 
