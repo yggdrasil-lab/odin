@@ -340,7 +340,7 @@ class TestMnemosyneConsolidateDaemon(unittest.TestCase):
         self.assertEqual(dreamed, {"wm_ep", "wm_orphan_1", "wm_orphan_2"})
         conn.close()
 
-    def test_notify_discord_payload_user_agent_and_fail_loud(self) -> None:
+    def test_notify_discord_bot_api_bounding_and_fail_loud(self) -> None:
         report = {
             "mode": "commit",
             "items_processed": 2,
@@ -363,20 +363,29 @@ class TestMnemosyneConsolidateDaemon(unittest.TestCase):
             captured["headers"] = {k.lower(): v for k, v in req.header_items()}
             captured["body"] = json.loads(req.data.decode("utf-8"))
             captured["timeout"] = timeout
-            return _FakeResponse(status=204)
+            return _FakeResponse(status=200)
 
-        webhook = "https://discord.example.test/api/webhooks/123456/token"
         with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
-            daemon.send_discord_notification(report, webhook_url=webhook)
+            daemon.send_discord_notification(report, bot_token="bot-tok-test", channel_id="100000000000000001")
 
-        self.assertEqual(captured["url"], webhook)
+        self.assertEqual(captured["url"], "https://discord.com/api/v10/channels/100000000000000001/messages")
+        self.assertEqual(captured["headers"]["authorization"], "Bot bot-tok-test")
+        self.assertEqual(captured["headers"]["content-type"], "application/json")
         self.assertEqual(captured["headers"]["user-agent"], "Yggdrasil-Mnemosyne/1.0 (DiscordBot)")
         self.assertEqual(captured["timeout"], 15)
         self.assertIn("Mnemosyne Dreaming Consolidation", captured["body"]["content"])
+        self.assertLessEqual(len(captured["body"]["content"]), 2000)
 
-        with patch.dict(os.environ, {"DISCORD_INFO_WEBHOOK_URL": ""}, clear=False):
-            rc = daemon.main(["--db-path", self.db_path, "--notify-discord"])
-        self.assertEqual(rc, 1)
+        oversized = "x" * 2500
+        bounded = daemon.bound_discord_content(oversized)
+        self.assertEqual(len(bounded), 2000)
+        self.assertTrue(bounded.endswith("..."))
+
+        with patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "", "DISCORD_CHANNEL_INFO_ID": "100000000000000001"}, clear=False):
+            self.assertEqual(daemon.main(["--db-path", self.db_path, "--notify-discord"]), 1)
+
+        with patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "bot-tok-test", "DISCORD_CHANNEL_INFO_ID": ""}, clear=False):
+            self.assertEqual(daemon.main(["--db-path", self.db_path, "--notify-discord"]), 1)
 
 
 if __name__ == "__main__":

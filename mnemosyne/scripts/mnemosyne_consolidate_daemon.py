@@ -10,7 +10,7 @@ Standalone dreaming and maintenance pipeline:
 4. Executes temporal hygiene repairs via `mnemosyne_temporal_hygiene` (even on 0-item runs).
 5. Supports idempotent `--repair-vectors` to seed `dreaming_processed`, clear orphaned
    `working_memory.consolidated_at` stamps, and rebuild vector indexes via `reindex_vectors()`.
-6. Supports `--notify-discord` using `DISCORD_INFO_WEBHOOK_URL` with a custom bot User-Agent.
+6. Supports `--notify-discord` using `DISCORD_BOT_TOKEN` + `DISCORD_CHANNEL_INFO_ID` with a custom bot User-Agent.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ logging.basicConfig(
 logger = logging.getLogger("dreaming-daemon")
 
 DISCORD_USER_AGENT = "Yggdrasil-Mnemosyne/1.0 (DiscordBot)"
+DISCORD_API_BASE = "https://discord.com/api/v10"
+DISCORD_MAX_CONTENT_CHARS = 2000
 DISCORD_TIMEOUT_SECONDS = 15
 SQL_CHUNK_SIZE = 500
 DEFAULT_REINDEX_BATCH_SIZE = 64
@@ -662,18 +664,36 @@ def repair_vectors(db_path: Optional[str] = None, *, dry_run: bool = False) -> D
     }
 
 
-def require_discord_webhook(explicit_url: Optional[str] = None) -> str:
-    """Returns the Discord webhook URL or raises loudly if missing."""
-    url = (explicit_url if explicit_url is not None else os.environ.get("DISCORD_INFO_WEBHOOK_URL", "")).strip()
-    if not url:
-        raise RuntimeError("DISCORD_INFO_WEBHOOK_URL is required when --notify-discord is set.")
-    return url
+def require_discord_bot_config(
+    explicit_token: Optional[str] = None,
+    explicit_channel_id: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Returns (bot_token, channel_id) or raises loudly if either is missing."""
+    token = (explicit_token if explicit_token is not None else os.environ.get("DISCORD_BOT_TOKEN", "")).strip()
+    channel_id = (
+        explicit_channel_id if explicit_channel_id is not None else os.environ.get("DISCORD_CHANNEL_INFO_ID", "")
+    ).strip()
+    missing = []
+    if not token:
+        missing.append("DISCORD_BOT_TOKEN")
+    if not channel_id:
+        missing.append("DISCORD_CHANNEL_INFO_ID")
+    if missing:
+        raise RuntimeError(f"Missing required Discord configuration for --notify-discord: {', '.join(missing)}")
+    return token, channel_id
+
+
+def bound_discord_content(content: str, max_chars: int = DISCORD_MAX_CONTENT_CHARS) -> str:
+    """Bounds Discord message content to the API character ceiling."""
+    if len(content) <= max_chars:
+        return content
+    return f"{content[: max_chars - 3]}..."
 
 
 def format_discord_summary(report: Dict[str, Any]) -> str:
     """Formats a concise Markdown summary for Discord delivery."""
     if report.get("mode", "").startswith("repair_vectors"):
-        return (
+        return bound_discord_content(
             "**Mnemosyne Vector Repair**\n"
             f"- Mode: `{report['mode']}`\n"
             f"- Seeded `dreaming_processed`: **{report['seeded_dreaming_processed']}**\n"
@@ -687,7 +707,7 @@ def format_discord_summary(report: Dict[str, Any]) -> str:
     exp = hygiene.get("expired_active_memories", {}).get("repaired", 0)
     clash = hygiene.get("contradiction_clashes", {}).get("repaired", 0)
     edges = hygiene.get("invalid_edges", {}).get("repaired", 0)
-    return (
+    return bound_discord_content(
         "**Mnemosyne Dreaming Consolidation**\n"
         f"- Mode: `{report['mode']}` | Processed: **{report['items_processed']}**\n"
         f"- Triples: **{report['triples_extracted']}** | "
@@ -698,14 +718,21 @@ def format_discord_summary(report: Dict[str, Any]) -> str:
     )
 
 
-def send_discord_notification(report: Dict[str, Any], webhook_url: Optional[str] = None) -> None:
-    """Posts a concise Markdown summary to Discord using stdlib urllib with custom User-Agent."""
-    target_url = require_discord_webhook(webhook_url)
-    payload = json.dumps({"content": format_discord_summary(report)}).encode("utf-8")
+def send_discord_notification(
+    report: Dict[str, Any],
+    bot_token: Optional[str] = None,
+    channel_id: Optional[str] = None,
+) -> None:
+    """Posts a concise Markdown summary to a Discord channel via Bot REST API."""
+    token, target_channel = require_discord_bot_config(bot_token, channel_id)
+    target_url = f"{DISCORD_API_BASE}/channels/{target_channel}/messages"
+    content = bound_discord_content(format_discord_summary(report))
+    payload = json.dumps({"content": content}).encode("utf-8")
     req = urllib.request.Request(
         target_url,
         data=payload,
         headers={
+            "Authorization": f"Bot {token}",
             "Content-Type": "application/json",
             "User-Agent": DISCORD_USER_AGENT,
         },
@@ -714,7 +741,7 @@ def send_discord_notification(report: Dict[str, Any], webhook_url: Optional[str]
     with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT_SECONDS) as resp:
         status = getattr(resp, "status", 200)
         if status >= 400:
-            raise RuntimeError(f"Discord webhook returned HTTP {status}.")
+            raise RuntimeError(f"Discord API returned HTTP {status}.")
 
 
 def print_human_report(report: Dict[str, Any]) -> None:
@@ -770,7 +797,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--notify-discord",
         action="store_true",
-        help="POST concise summary to DISCORD_INFO_WEBHOOK_URL (fails loudly if unset)",
+        help="POST concise summary via Discord Bot REST API (requires DISCORD_BOT_TOKEN and DISCORD_CHANNEL_INFO_ID)",
     )
     return parser.parse_args(argv)
 
@@ -778,7 +805,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
     try:
-        webhook_url = require_discord_webhook() if args.notify_discord else None
+        discord_cfg = require_discord_bot_config() if args.notify_discord else None
         if args.repair_vectors:
             report = repair_vectors(db_path=args.db_path or None, dry_run=args.dry_run)
         else:
@@ -790,8 +817,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 max_items=args.max_items,
                 timeout=args.timeout,
             )
-        if webhook_url:
-            send_discord_notification(report, webhook_url=webhook_url)
+        if discord_cfg:
+            send_discord_notification(report, bot_token=discord_cfg[0], channel_id=discord_cfg[1])
     except Exception as exc:
         sys.stderr.write(f"ERROR: Dreaming daemon failed: {exc}\n")
         return 1
