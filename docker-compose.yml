@@ -248,6 +248,7 @@ services:
     build:
       context: ./mnemosyne
       dockerfile: Dockerfile
+    user: "1000:1000"
     volumes:
       # Mount the Mnemosyne host directory for SQLite WAL shared-memory coordination
       - /opt/odin/mnemosyne:/opt/data

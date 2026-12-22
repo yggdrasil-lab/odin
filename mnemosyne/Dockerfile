@@ -30,8 +30,17 @@ RUN chmod -R a+rX /app/scripts/ \
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
+# Create non-root runtime user matching /opt/odin/mnemosyne and huginn-gateway
+RUN groupadd -g 1000 mnemosyne \
+    && useradd -u 1000 -g 1000 -m -s /bin/sh mnemosyne \
+    && chown -R 1000:1000 /app
+
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app/scripts
+ENV HOME=/opt/data
+ENV FASTEMBED_CACHE_PATH=/opt/data/cache/fastembed
+
+USER 1000:1000
 
 EXPOSE 8080 8081
 

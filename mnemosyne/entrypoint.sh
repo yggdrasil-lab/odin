@@ -12,6 +12,10 @@ if [ -z "${MNEMOSYNE_MCP_ALLOWED_HOSTS:-}" ]; then
   exit 1
 fi
 
+if [ -n "${FASTEMBED_CACHE_PATH:-}" ]; then
+  mkdir -p "${FASTEMBED_CACHE_PATH}"
+fi
+
 SHUTTING_DOWN=0
 DASH_PID=""
 MCP_PID=""

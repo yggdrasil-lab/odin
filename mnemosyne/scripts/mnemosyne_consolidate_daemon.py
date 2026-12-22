@@ -273,6 +273,25 @@ def mark_memories_dreamed(cursor: sqlite3.Cursor, memory_ids: List[str], dreamed
         )
 
 
+def _insert_consolidated_fact(
+    cursor: sqlite3.Cursor,
+    fact_id: str,
+    triple: Tuple[str, str, str, float, str],
+    now_iso: str,
+) -> None:
+    subj, pred, obj, conf, source_id = triple
+    cursor.execute(
+        """
+        INSERT INTO consolidated_facts (
+            id, subject, predicate, object, confidence,
+            mention_count, first_seen, last_seen, sources_json,
+            veracity, superseded_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 'stated', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """,
+        (fact_id, subj, pred, obj, conf, now_iso, now_iso, json.dumps([source_id])),
+    )
+
+
 def upsert_consolidated_fact(
     cursor: sqlite3.Cursor,
     fact_id: str,
@@ -291,16 +310,7 @@ def upsert_consolidated_fact(
     )
     existing = cursor.fetchone()
     if not existing:
-        cursor.execute(
-            """
-            INSERT INTO consolidated_facts (
-                id, subject, predicate, object, confidence,
-                mention_count, first_seen, last_seen, sources_json,
-                veracity, superseded_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 'stated', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            """,
-            (fact_id, subj, pred, obj, conf, now_iso, now_iso, json.dumps([source_id])),
-        )
+        _insert_consolidated_fact(cursor, fact_id, triple, now_iso)
         return True
 
     ext_id, ext_conf, ext_count, ext_sources = existing
@@ -441,6 +451,60 @@ def _extract_chunk_triples(
     return valid
 
 
+def _persist_chunk_triples(
+    cursor: sqlite3.Cursor,
+    valid_triples: List[Tuple[str, str, str, float, str]],
+    chunk_ids: List[str],
+    now_iso: str,
+    counts: Dict[str, int],
+) -> None:
+    for triple in valid_triples:
+        fc, fu, ec, eu = persist_triple(cursor, triple, chunk_ids, now_iso)
+        counts["facts_created"] += fc
+        counts["facts_updated"] += fu
+        counts["edges_created"] += ec
+        counts["edges_updated"] += eu
+
+
+def _process_consolidation_chunks(
+    cursor: sqlite3.Cursor,
+    llm: LLMCaller,
+    undreamed_rows: List[Tuple[str, str, str]],
+    chunk_size: int,
+    dry_run: bool,
+    now_iso: str,
+    counts: Dict[str, int],
+) -> List[str]:
+    processed_ids: List[str] = []
+    for i in range(0, len(undreamed_rows), chunk_size):
+        chunk = undreamed_rows[i : i + chunk_size]
+        chunk_ids = [row[0] for row in chunk]
+        valid_triples = _extract_chunk_triples(llm, chunk)
+        counts["triples_extracted"] += len(valid_triples)
+        logger.info(
+            "Chunk %d-%d: extracted %d valid triples from %d memories",
+            i + 1,
+            min(i + chunk_size, len(undreamed_rows)),
+            len(valid_triples),
+            len(chunk),
+        )
+        if not dry_run:
+            _persist_chunk_triples(cursor, valid_triples, chunk_ids, now_iso, counts)
+        processed_ids.extend(chunk_ids)
+    return processed_ids
+
+
+def _empty_counts() -> Dict[str, int]:
+    return {
+        "items_processed": 0,
+        "triples_extracted": 0,
+        "facts_created": 0,
+        "facts_updated": 0,
+        "edges_created": 0,
+        "edges_updated": 0,
+    }
+
+
 def consolidate_memory_batch(
     db_path: Optional[str] = None,
     batch_size: int = 50,
@@ -457,52 +521,21 @@ def consolidate_memory_batch(
     conn = sqlite3.connect(resolved_db, timeout=15.0)
     ensure_dreaming_table(conn)
     cursor = conn.cursor()
-
     effective_limit = min(batch_size, max_items) if max_items else batch_size
     undreamed_rows = fetch_undreamed_memories(cursor, effective_limit)
-    counts = {
-        "items_processed": 0,
-        "triples_extracted": 0,
-        "facts_created": 0,
-        "facts_updated": 0,
-        "edges_created": 0,
-        "edges_updated": 0,
-    }
+    counts = _empty_counts()
 
     if not undreamed_rows or not is_llm_enabled():
         conn.close()
         reason = "No un-dreamed working memories found." if not undreamed_rows else "LLM extraction disabled via MNEMOSYNE_LLM_ENABLED."
         logger.info("%s Running temporal hygiene only.", reason)
-        hygiene = run_temporal_hygiene(resolved_db, repair=not dry_run)
-        return _build_consolidation_report(resolved_db, dry_run, counts, hygiene, t0)
+        return _build_consolidation_report(resolved_db, dry_run, counts, run_temporal_hygiene(resolved_db, repair=not dry_run), t0)
 
     logger.info("Found %d un-dreamed memories (batch limit: %d)", len(undreamed_rows), effective_limit)
     llm = LLMCaller(timeout=timeout)
     now_iso = datetime.now(timezone.utc).isoformat()
-    processed_ids: List[str] = []
-
     try:
-        for i in range(0, len(undreamed_rows), chunk_size):
-            chunk = undreamed_rows[i : i + chunk_size]
-            chunk_ids = [row[0] for row in chunk]
-            valid_triples = _extract_chunk_triples(llm, chunk)
-            counts["triples_extracted"] += len(valid_triples)
-            logger.info(
-                "Chunk %d-%d: extracted %d valid triples from %d memories",
-                i + 1,
-                min(i + chunk_size, len(undreamed_rows)),
-                len(valid_triples),
-                len(chunk),
-            )
-            if not dry_run:
-                for triple in valid_triples:
-                    fc, fu, ec, eu = persist_triple(cursor, triple, chunk_ids, now_iso)
-                    counts["facts_created"] += fc
-                    counts["facts_updated"] += fu
-                    counts["edges_created"] += ec
-                    counts["edges_updated"] += eu
-            processed_ids.extend(chunk_ids)
-
+        processed_ids = _process_consolidation_chunks(cursor, llm, undreamed_rows, chunk_size, dry_run, now_iso, counts)
         counts["items_processed"] = len(processed_ids)
         if not dry_run and processed_ids:
             mark_memories_dreamed(cursor, processed_ids, now_iso)
