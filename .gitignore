@@ -66,9 +66,6 @@ config/muninn/*.db-journal
 # Ignore Mnemosyne runtime data (DB, logs, embedding models)
 hermes/.hermes/mnemosyne/
 
-# Ignore host-level mnemosyne mount
-mnemosyne/
-
 # Runtime artifacts that change on every container start
 hermes/.clean_shutdown
 hermes/.gitconfig
