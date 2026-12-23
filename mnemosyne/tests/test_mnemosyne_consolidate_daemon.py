@@ -299,6 +299,7 @@ class TestMnemosyneConsolidateDaemon(unittest.TestCase):
 
         self.assertEqual(result, "[]")
         self.assertEqual(captured["payload"]["max_tokens"], 4096)
+        self.assertEqual(captured["payload"]["reasoning_effort"], "low")
 
         empty_body = json.dumps(
             {
