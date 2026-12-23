@@ -311,7 +311,7 @@ class TestMinimalHermesConfig(unittest.TestCase):
             "-o /tmp/verify_convergence.sh"
         )
         chmod_cmd = "chmod +x /tmp/verify_convergence.sh"
-        run_cmd = '/tmp/verify_convergence.sh "odin" odin_mnemosyne odin_huginn-gateway odin_huginn-dashboard'
+        run_cmd = '/tmp/verify_convergence.sh "odin" odin_mnemosyne odin_ops odin_huginn-gateway odin_huginn-dashboard'
         curl_idx = step_text.find(curl_cmd)
         chmod_idx = step_text.find(chmod_cmd)
         run_idx = step_text.find(run_cmd)
