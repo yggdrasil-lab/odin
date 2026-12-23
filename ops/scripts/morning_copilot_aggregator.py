@@ -465,85 +465,66 @@ def resolve_iso_week(date_str: str) -> str:
     return f"{iso_year}-W{iso_week:02d}"
 
 
+_BADMINTON_NOTES: Dict[int, Tuple[bool, str]] = {
+    0: (True, "Badminton buffer: Tuesday 7:00pm badminton upcoming. Upper body focus; protect legs from axial fatigue."),
+    1: (True, "Sport Day: Badminton 7:00pm - 9:00pm tonight. Hydration & light mobility focus; no heavy lifting."),
+    2: (True, "Badminton buffer: Thursday 7:00pm badminton upcoming. Ensure leg recovery buffer is respected."),
+    3: (True, "Sport Day: Badminton 7:00pm - 9:00pm tonight. Electrolyte and endurance focus."),
+    4: (False, "Rest Day: Extended 18h+ fast and joint restoration. Zero lifting."),
+}
+
+_TIER_PRESCRIPTIONS: Dict[str, Tuple[str, str, str]] = {
+    "green": ("Full Intensity (4 exercises x 2 sets to technical failure)", "Optimal (Progressive Overload)", "0 RIR (Failure)"),
+    "amber": ("Volume Scaled -20% (1-2 sets per exercise, cap intensity at RPE 7-8)", "MEV (Minimum Effective Volume)", "RIR 2-3"),
+    "red": ("Active Recovery & Mobility Reset (Thoracic wall slides, hip 90/90, 30m walk)", "Deload / Restoration", "RIR 4+"),
+}
+
+
+def _resolve_today_activity(
+    rec_data: Optional[Dict[str, Any]], today_plan: Optional[Dict[str, Any]]
+) -> Tuple[str, str]:
+    rec_routine = rec_data.get("routine_name") if rec_data else None
+    if rec_routine:
+        is_rest = "rest" in rec_routine.lower() or "fast" in rec_routine.lower()
+        return rec_routine, ("rest" if is_rest else "lift")
+    if today_plan:
+        return today_plan.get("activity", "Daily Training"), today_plan.get("type", "lift")
+    return "Daily Training", "lift"
+
+
+def _resolve_volume_prescription(
+    rec_data: Optional[Dict[str, Any]], is_rest_or_sport: bool, recovery_tier: str
+) -> Tuple[str, str, str, List[Dict[str, Any]], Optional[str]]:
+    if rec_data and rec_data.get("routine_name"):
+        thread_id = str(rec_data.get("extra", {}).get("discord_thread_id") or "")
+        return (
+            rec_data.get("readiness_adaptation", "Volume Autoregulated"),
+            rec_data.get("volume_landmark", "MEV"),
+            rec_data.get("target_rir", "RIR 2-3"),
+            rec_data.get("exercises", []),
+            thread_id or None,
+        )
+    if is_rest_or_sport:
+        return "Rest / Active Recovery (Zero resistance lifting prescribed)", "Deload / Restoration", "N/A", [], None
+    adapt, landmark, rir = _TIER_PRESCRIPTIONS.get(recovery_tier, ("Pending Biometric Sync", "Pending", "Pending"))
+    return adapt, landmark, rir, [], None
+
+
 def fetch_kratos_telemetry(base_url: str, target_date: str, recovery_tier: str) -> KratosTelemetry:
     """Fetches weekly workout plan and autoregulates volume based on recovery tier."""
     iso_week = resolve_iso_week(target_date)
     dt = datetime.strptime(target_date, "%Y-%m-%d").date()
-    day_name = dt.strftime("%a")  # Mon, Tue, etc.
-
+    day_name = dt.strftime("%a")
     plan_data = fetch_overlay_json(f"{base_url}/plans/week/{iso_week}")
     rec_data = fetch_overlay_json(f"{base_url}/biometrics/workout-recommendation?target_date={target_date}")
-
     weekly_days = plan_data.get("days", []) if plan_data else []
     today_plan = next((d for d in weekly_days if d.get("date") == target_date or d.get("day") == day_name), None)
-
-    # Daily plan only cadence: prioritize daily recommendation routine over weekly schedule
-    rec_routine = rec_data.get("routine_name") if rec_data else None
-    if rec_routine:
-        activity = rec_routine
-        act_type = "rest" if ("rest" in rec_routine.lower() or "fast" in rec_routine.lower()) else "lift"
-    elif today_plan:
-        activity = today_plan.get("activity", "Daily Training")
-        act_type = today_plan.get("type", "lift")
-    else:
-        activity = "Daily Training"
-        act_type = "lift"
-
-    # Athletic events & badminton buffer check
-    # Badminton fixed: Tuesday & Thursday (7:00pm - 9:00pm).
-    # Leg recovery buffer: minimum 48 hours recovery before heavy lower body.
-    weekday_idx = dt.weekday()  # Monday=0, Tuesday=1, Wednesday=2, Thursday=3, Friday=4, Saturday=5, Sunday=6
-    badminton_active = False
-    badminton_note = None
-
-    if weekday_idx == 0:  # Monday
-        badminton_active = True
-        badminton_note = "Badminton buffer: Tuesday 7:00pm badminton upcoming. Upper body focus; protect legs from axial fatigue."
-    elif weekday_idx == 1:  # Tuesday
-        badminton_active = True
-        badminton_note = "Sport Day: Badminton 7:00pm - 9:00pm tonight. Hydration & light mobility focus; no heavy lifting."
-    elif weekday_idx == 2:  # Wednesday
-        badminton_active = True
-        badminton_note = "Badminton buffer: Thursday 7:00pm badminton upcoming. Ensure leg recovery buffer is respected."
-    elif weekday_idx == 3:  # Thursday
-        badminton_active = True
-        badminton_note = "Sport Day: Badminton 7:00pm - 9:00pm tonight. Electrolyte and endurance focus."
-    elif weekday_idx == 4:  # Friday
-        badminton_note = "Rest Day: Extended 18h+ fast and joint restoration. Zero lifting."
-
-    # Autoregulate volume based on recovery score
+    activity, act_type = _resolve_today_activity(rec_data, today_plan)
+    badminton_active, badminton_note = _BADMINTON_NOTES.get(dt.weekday(), (False, None))
     is_rest_or_sport = act_type in ("rest", "sport") or "rest" in activity.lower() or "badminton" in activity.lower()
-
-    if rec_data and rec_data.get("routine_name"):
-        volume_adaptation = rec_data.get("readiness_adaptation", "Volume Autoregulated")
-        volume_landmark = rec_data.get("volume_landmark", "MEV")
-        target_rir = rec_data.get("target_rir", "RIR 2-3")
-        exercises = rec_data.get("exercises", [])
-        thread_id = str(rec_data.get("extra", {}).get("discord_thread_id") or "")
-    else:
-        exercises = []
-        thread_id = None
-        if is_rest_or_sport:
-            volume_adaptation = "Rest / Active Recovery (Zero resistance lifting prescribed)"
-            volume_landmark = "Deload / Restoration"
-            target_rir = "N/A"
-        elif recovery_tier == "green":
-            volume_adaptation = "Full Intensity (4 exercises x 2 sets to technical failure)"
-            volume_landmark = "Optimal (Progressive Overload)"
-            target_rir = "0 RIR (Failure)"
-        elif recovery_tier == "amber":
-            volume_adaptation = "Volume Scaled -20% (1-2 sets per exercise, cap intensity at RPE 7-8)"
-            volume_landmark = "MEV (Minimum Effective Volume)"
-            target_rir = "RIR 2-3"
-        elif recovery_tier == "red":
-            volume_adaptation = "Active Recovery & Mobility Reset (Thoracic wall slides, hip 90/90, 30m walk)"
-            volume_landmark = "Deload / Restoration"
-            target_rir = "RIR 4+"
-        else:
-            volume_adaptation = "Pending Biometric Sync"
-            volume_landmark = "Pending"
-            target_rir = "Pending"
-
+    volume_adaptation, volume_landmark, target_rir, exercises, thread_id = _resolve_volume_prescription(
+        rec_data, is_rest_or_sport, recovery_tier
+    )
     return KratosTelemetry(
         date=target_date,
         iso_week=iso_week,
@@ -556,7 +537,7 @@ def fetch_kratos_telemetry(base_url: str, target_date: str, recovery_tier: str) 
         badminton_buffer_note=badminton_note,
         weekly_schedule=weekly_days,
         recommended_exercises=exercises,
-        discord_thread_id=thread_id if thread_id else None,
+        discord_thread_id=thread_id,
     )
 
 
@@ -611,95 +592,82 @@ def parse_settlement_date_from_text(text: str, reference_date: date) -> Optional
     return None
 
 
+def _fetch_unallocated_transactions(base_url: str) -> List[Dict[str, Any]]:
+    tx_data = fetch_overlay_json(f"{base_url}/transactions?limit=100")
+    if not isinstance(tx_data, list):
+        return []
+    result: List[Dict[str, Any]] = []
+    for tx in tx_data:
+        cat = str(tx.get("category") or "").strip().lower()
+        if cat in ("unallocated", "uncategorized", "", "none"):
+            result.append({
+                "id": tx.get("id"),
+                "date": tx.get("transaction_date"),
+                "merchant": tx.get("merchant"),
+                "amount": tx.get("amount"),
+                "account": tx.get("account_name"),
+            })
+    return result
+
+
+def _find_settlement_notice(txs: Any, balance: float, today_dt: date) -> Tuple[Optional[date], str]:
+    default_notice = f"Current balance: ${balance:,.2f} NZD"
+    if not isinstance(txs, list):
+        return None, default_notice
+    min_date = today_dt - timedelta(days=5)
+    for tx in txs:
+        raw = str(tx.get("raw_description") or "")
+        low = raw.lower()
+        if not any(kw in low for kw in ("debited", "due", "payment")):
+            continue
+        parsed_date = parse_settlement_date_from_text(raw, today_dt)
+        if parsed_date and parsed_date >= min_date:
+            m_amt = re.search(r"\$([0-9,]+\.\d{2})", raw)
+            amt_str = f"${m_amt.group(1)}" if m_amt else f"${balance:,.2f}"
+            return parsed_date, f"Direct debit scheduled for {parsed_date.strftime('%d/%m/%Y')} ({amt_str} NZD)"
+    return None, default_notice
+
+
+def _fetch_credit_card_deadlines(base_url: str, today_dt: date) -> List[CreditCardDeadline]:
+    accounts_data = fetch_overlay_json(f"{base_url}/accounts?is_active=true")
+    if not isinstance(accounts_data, list):
+        return []
+    deadlines: List[CreditCardDeadline] = []
+    for acc in accounts_data:
+        if acc.get("account_type") != "credit_card":
+            continue
+        acc_id = acc.get("id")
+        snaps = fetch_overlay_json(f"{base_url}/accounts/{acc_id}/snapshots?limit=1")
+        balance = float(snaps[0].get("balance_nzd", 0.0)) if isinstance(snaps, list) and snaps else 0.0
+        txs = fetch_overlay_json(f"{base_url}/transactions?account_id={acc_id}&limit=10")
+        settle_date, notice_str = _find_settlement_notice(txs, balance, today_dt)
+        deadlines.append(
+            CreditCardDeadline(
+                account_name=acc.get("name", "Credit Card"),
+                balance_nzd=balance,
+                due_date=settle_date.isoformat() if settle_date else None,
+                days_remaining=(settle_date - today_dt).days if settle_date else None,
+                notice=notice_str,
+            )
+        )
+    return deadlines
+
+
 def fetch_plutus_telemetry(base_url: str, as_of_date: str) -> PlutusTelemetry:
     """Queries Plutus for runway, unallocated expenses, and credit card settlement deadlines."""
     today_dt = datetime.strptime(as_of_date, "%Y-%m-%d").date()
-
-    # 1. Runway metrics
-    runway_data = fetch_overlay_json(f"{base_url}/runway?as_of={as_of_date}")
-    primary_weeks = 0.0
-    primary_years = 0.0
-    locked_w = 0.0
-    emergency_w = 0.0
-    weekly_burn = 0.0
-    time_banked = 0.0
-
-    if runway_data:
-        primary_weeks = float(runway_data.get("primary_runway_weeks", 0.0))
-        primary_years = float(runway_data.get("primary_runway_years", 0.0))
-        time_banked = float(runway_data.get("time_banked_this_week", 0.0))
-        bd = runway_data.get("breakdown", {})
-        locked_w = float(bd.get("locked_weeks", 0.0))
-        emergency_w = float(bd.get("emergency_weeks", 0.0))
-        weekly_burn = float(bd.get("weekly_burn_rate", 0.0))
-
-    # 2. Unallocated transactions
-    tx_data = fetch_overlay_json(f"{base_url}/transactions?limit=100")
-    unallocated_list: List[Dict[str, Any]] = []
-    if tx_data and isinstance(tx_data, list):
-        for tx in tx_data:
-            cat = str(tx.get("category") or "").strip().lower()
-            if cat in ("unallocated", "uncategorized", "", "none"):
-                unallocated_list.append({
-                    "id": tx.get("id"),
-                    "date": tx.get("transaction_date"),
-                    "merchant": tx.get("merchant"),
-                    "amount": tx.get("amount"),
-                    "account": tx.get("account_name"),
-                })
-
-    # 3. Credit card settlement deadlines
-    accounts_data = fetch_overlay_json(f"{base_url}/accounts?is_active=true")
-    cc_deadlines: List[CreditCardDeadline] = []
-
-    if accounts_data and isinstance(accounts_data, list):
-        for acc in accounts_data:
-            if acc.get("account_type") == "credit_card":
-                acc_id = acc.get("id")
-                acc_name = acc.get("name", "Credit Card")
-                # Fetch latest snapshot
-                snaps = fetch_overlay_json(f"{base_url}/accounts/{acc_id}/snapshots?limit=1")
-                balance = 0.0
-                if snaps and isinstance(snaps, list) and snaps:
-                    balance = float(snaps[0].get("balance_nzd", 0.0))
-
-                # Check recent transactions for debit schedule or settlement text
-                txs = fetch_overlay_json(f"{base_url}/transactions?account_id={acc_id}&limit=10")
-                settle_date: Optional[date] = None
-                notice_str = f"Current balance: ${balance:,.2f} NZD"
-
-                if txs and isinstance(txs, list):
-                    for t in txs:
-                        raw = str(t.get("raw_description") or "")
-                        if "debited" in raw.lower() or "due" in raw.lower() or "payment" in raw.lower():
-                            parsed_date = parse_settlement_date_from_text(raw, today_dt)
-                            if parsed_date and parsed_date >= today_dt - timedelta(days=5):
-                                settle_date = parsed_date
-                                # Extract debit notice
-                                m_amt = re.search(r"\$([0-9,]+\.\d{2})", raw)
-                                amt_str = f"${m_amt.group(1)}" if m_amt else f"${balance:,.2f}"
-                                notice_str = f"Direct debit scheduled for {settle_date.strftime('%d/%m/%Y')} ({amt_str} NZD)"
-                                break
-
-                days_rem = (settle_date - today_dt).days if settle_date else None
-                cc_deadlines.append(
-                    CreditCardDeadline(
-                        account_name=acc_name,
-                        balance_nzd=balance,
-                        due_date=settle_date.isoformat() if settle_date else None,
-                        days_remaining=days_rem,
-                        notice=notice_str,
-                    )
-                )
-
+    runway_data = fetch_overlay_json(f"{base_url}/runway?as_of={as_of_date}") or {}
+    bd = runway_data.get("breakdown", {})
+    unallocated_list = _fetch_unallocated_transactions(base_url)
+    cc_deadlines = _fetch_credit_card_deadlines(base_url, today_dt)
     return PlutusTelemetry(
         as_of_date=as_of_date,
-        runway_weeks=primary_weeks,
-        runway_years=primary_years,
-        locked_weeks=locked_w,
-        emergency_weeks=emergency_w,
-        weekly_burn_rate=weekly_burn,
-        time_banked_this_week=time_banked,
+        runway_weeks=float(runway_data.get("primary_runway_weeks", 0.0)),
+        runway_years=float(runway_data.get("primary_runway_years", 0.0)),
+        locked_weeks=float(bd.get("locked_weeks", 0.0)),
+        emergency_weeks=float(bd.get("emergency_weeks", 0.0)),
+        weekly_burn_rate=float(bd.get("weekly_burn_rate", 0.0)),
+        time_banked_this_week=float(runway_data.get("time_banked_this_week", 0.0)),
         unallocated_tx_count=len(unallocated_list),
         unallocated_tx_sample=unallocated_list[:5],
         credit_card_deadlines=cc_deadlines,

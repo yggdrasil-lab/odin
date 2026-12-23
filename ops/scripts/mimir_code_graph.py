@@ -124,295 +124,220 @@ def resolve_mimir_db_path() -> Path:
         return fallback.resolve()
 
 
+def _create_core_tables(conn: sqlite3.Connection) -> None:
+    """Create symbols, edges, and indexed_files tables and indexes."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS symbols (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            repo TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            line_number INTEGER NOT NULL,
+            signature TEXT,
+            docstring TEXT,
+            file_mtime REAL NOT NULL,
+            file_size INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        """
+    )
+    for col in ("name", "repo", "kind", "file_path"):
+        idx_name = "idx_symbols_file" if col == "file_path" else f"idx_symbols_{col}"
+        conn.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON symbols({col});")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS symbol_edges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_symbol TEXT NOT NULL,
+            relation TEXT NOT NULL,
+            target_entity TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_source ON symbol_edges(source_symbol);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_target ON symbol_edges(target_entity);")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS indexed_files (
+            file_path TEXT PRIMARY KEY,
+            mtime REAL NOT NULL,
+            size INTEGER NOT NULL,
+            symbol_count INTEGER NOT NULL,
+            indexed_at INTEGER NOT NULL
+        );
+        """
+    )
+
+
+def _create_fts_schema(conn: sqlite3.Connection) -> None:
+    """Create FTS5 virtual table and sync triggers for symbols."""
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
+            name, kind, repo, file_path, signature, docstring,
+            content='symbols', content_rowid='id'
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
+            INSERT INTO symbols_fts(rowid, name, kind, repo, file_path, signature, docstring)
+            VALUES (new.id, new.name, new.kind, new.repo, new.file_path, new.signature, new.docstring);
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
+            INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, repo, file_path, signature, docstring)
+            VALUES('delete', old.id, old.name, old.kind, old.repo, old.file_path, old.signature, old.docstring);
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS symbols_au AFTER UPDATE ON symbols BEGIN
+            INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, repo, file_path, signature, docstring)
+            VALUES('delete', old.id, old.name, old.kind, old.repo, old.file_path, old.signature, old.docstring);
+            INSERT INTO symbols_fts(rowid, name, kind, repo, file_path, signature, docstring)
+            VALUES (new.id, new.name, new.kind, new.repo, new.file_path, new.signature, new.docstring);
+        END;
+        """
+    )
+
+
 def init_mimir_db(db_path: Path) -> sqlite3.Connection:
     """Initialize SQLite tables, indices, and FTS5 full-text virtual tables."""
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-
     with conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS symbols (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                repo TEXT NOT NULL,
-                file_path TEXT NOT NULL,
-                line_number INTEGER NOT NULL,
-                signature TEXT,
-                docstring TEXT,
-                file_mtime REAL NOT NULL,
-                file_size INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
-            );
-            """
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_repo ON symbols(repo);")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_kind ON symbols(kind);")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(file_path);")
-
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS symbol_edges (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_symbol TEXT NOT NULL,
-                relation TEXT NOT NULL,
-                target_entity TEXT NOT NULL,
-                created_at INTEGER NOT NULL
-            );
-            """
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_source ON symbol_edges(source_symbol);")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_target ON symbol_edges(target_entity);")
-
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS indexed_files (
-                file_path TEXT PRIMARY KEY,
-                mtime REAL NOT NULL,
-                size INTEGER NOT NULL,
-                symbol_count INTEGER NOT NULL,
-                indexed_at INTEGER NOT NULL
-            );
-            """
-        )
-
-        # Create FTS5 virtual table for lightning-fast symbol searches
-        conn.execute(
-            """
-            CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
-                name,
-                kind,
-                repo,
-                file_path,
-                signature,
-                docstring,
-                content='symbols',
-                content_rowid='id'
-            );
-            """
-        )
-
-        # Triggers to keep FTS5 synchronized with symbols table
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
-                INSERT INTO symbols_fts(rowid, name, kind, repo, file_path, signature, docstring)
-                VALUES (new.id, new.name, new.kind, new.repo, new.file_path, new.signature, new.docstring);
-            END;
-            """
-        )
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
-                INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, repo, file_path, signature, docstring)
-                VALUES('delete', old.id, old.name, old.kind, old.repo, old.file_path, old.signature, old.docstring);
-            END;
-            """
-        )
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS symbols_au AFTER UPDATE ON symbols BEGIN
-                INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, repo, file_path, signature, docstring)
-                VALUES('delete', old.id, old.name, old.kind, old.repo, old.file_path, old.signature, old.docstring);
-                INSERT INTO symbols_fts(rowid, name, kind, repo, file_path, signature, docstring)
-                VALUES (new.id, new.name, new.kind, new.repo, new.file_path, new.signature, new.docstring);
-            END;
-            """
-        )
-
+        _create_core_tables(conn)
+        _create_fts_schema(conn)
     return conn
+
+
+_ROUTE_METHODS = frozenset({"get", "post", "put", "delete", "patch", "options", "head"})
+
+
+def _extract_route_info(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Optional[Tuple[str, str]]:
+    """Return (METHOD, path) if node carries a recognized route decorator."""
+    for dec in node.decorator_list:
+        if not (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)):
+            continue
+        attr_name = dec.func.attr.lower()
+        if attr_name not in _ROUTE_METHODS:
+            continue
+        route_path = str(dec.args[0].value) if dec.args and isinstance(dec.args[0], ast.Constant) else ""
+        return attr_name.upper(), route_path
+    return None
+
+
+def _symbols_from_func_node(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, rel_path: str, repo: str
+) -> List[CodeSymbol]:
+    doc_first = (ast.get_docstring(node) or "").strip().split("\n")[0]
+    args_list = [a.arg for a in node.args.args]
+    found: List[CodeSymbol] = []
+    route = _extract_route_info(node)
+    if route is not None:
+        method, path = route
+        found.append(
+            CodeSymbol(
+                name=f"{method} {path}",
+                kind="route",
+                repo=repo,
+                file_path=rel_path,
+                line_number=node.lineno,
+                signature=f"{method} {path} -> {node.name}()",
+                docstring=doc_first,
+            )
+        )
+    found.append(
+        CodeSymbol(
+            name=node.name,
+            kind="function",
+            repo=repo,
+            file_path=rel_path,
+            line_number=node.lineno,
+            signature=f"def {node.name}({', '.join(args_list)})",
+            docstring=doc_first,
+        )
+    )
+    return found
+
+
+def _symbol_from_class_node(node: ast.ClassDef, rel_path: str, repo: str) -> CodeSymbol:
+    doc_first = (ast.get_docstring(node) or "").strip().split("\n")[0]
+    bases = [b.id if isinstance(b, ast.Name) else b.attr for b in node.bases if isinstance(b, (ast.Name, ast.Attribute))]
+    sig = f"class {node.name}({', '.join(bases)})" if bases else f"class {node.name}"
+    return CodeSymbol(
+        name=node.name,
+        kind="class",
+        repo=repo,
+        file_path=rel_path,
+        line_number=node.lineno,
+        signature=sig,
+        docstring=doc_first,
+    )
 
 
 def extract_python_symbols(content: str, rel_path: str, repo: str) -> List[CodeSymbol]:
     """Extract functions, classes, and FastAPI route endpoints using Python AST."""
-    symbols: List[CodeSymbol] = []
     try:
         tree = ast.parse(content, filename=rel_path)
     except SyntaxError:
-        return symbols
-
+        return []
+    symbols: List[CodeSymbol] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            name = node.name
-            line = node.lineno
-            doc = ast.get_docstring(node) or ""
-            # Format arguments signature
-            args_list = [a.arg for a in node.args.args]
-            sig = f"def {name}({', '.join(args_list)})"
-
-            # Check for FastAPI / Starlette / Flask route decorators
-            is_route = False
-            route_method = ""
-            route_path = ""
-            for dec in node.decorator_list:
-                if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
-                    attr_name = dec.func.attr.lower()
-                    if attr_name in {"get", "post", "put", "delete", "patch", "options", "head"}:
-                        is_route = True
-                        route_method = attr_name.upper()
-                        if dec.args and isinstance(dec.args[0], ast.Constant):
-                            route_path = str(dec.args[0].value)
-                        break
-
-            if is_route:
-                route_sig = f"{route_method} {route_path} -> {name}()"
-                symbols.append(
-                    CodeSymbol(
-                        name=f"{route_method} {route_path}",
-                        kind="route",
-                        repo=repo,
-                        file_path=rel_path,
-                        line_number=line,
-                        signature=route_sig,
-                        docstring=doc.strip().split("\n")[0] if doc else "",
-                    )
-                )
-
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind="function",
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line,
-                    signature=sig,
-                    docstring=doc.strip().split("\n")[0] if doc else "",
-                )
-            )
-
+            symbols.extend(_symbols_from_func_node(node, rel_path, repo))
         elif isinstance(node, ast.ClassDef):
-            name = node.name
-            line = node.lineno
-            doc = ast.get_docstring(node) or ""
-            bases = []
-            for b in node.bases:
-                if isinstance(b, ast.Name):
-                    bases.append(b.id)
-                elif isinstance(b, ast.Attribute):
-                    bases.append(b.attr)
-            sig = f"class {name}({', '.join(bases)})" if bases else f"class {name}"
-
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind="class",
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line,
-                    signature=sig,
-                    docstring=doc.strip().split("\n")[0] if doc else "",
-                )
-            )
-
+            symbols.append(_symbol_from_class_node(node, rel_path, repo))
     return symbols
+
+
+_TS_EXPORT_PATTERNS = (
+    (
+        re.compile(r"^export\s+const\s+([A-Z][A-Za-z0-9_]*)(?:\s*:\s*(?:React\.)?(?:FC|FunctionComponent)(?:<[^>]+>)?)?\s*="),
+        "component",
+        None,
+    ),
+    (re.compile(r"^export\s+interface\s+([A-Za-z0-9_]+)"), "interface", "interface {name}"),
+    (re.compile(r"^export\s+type\s+([A-Za-z0-9_]+)"), "type", "type {name}"),
+    (re.compile(r"^export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)"), "function_or_component", None),
+    (re.compile(r"^export\s+(?:default\s+)?class\s+([A-Za-z0-9_]+)"), "class", "class {name}"),
+)
+
+
+def _match_ts_export(stripped: str, rel_path: str, repo: str, line_num: int) -> Optional[CodeSymbol]:
+    for pattern, kind, sig_tpl in _TS_EXPORT_PATTERNS:
+        match = pattern.match(stripped)
+        if not match:
+            continue
+        name = match.group(1)
+        resolved_kind = kind
+        if kind == "function_or_component":
+            is_comp = name[0].isupper() and rel_path.endswith((".tsx", ".jsx"))
+            resolved_kind = "component" if is_comp else "function"
+        sig = sig_tpl.format(name=name) if sig_tpl else stripped[:100]
+        return CodeSymbol(name=name, kind=resolved_kind, repo=repo, file_path=rel_path, line_number=line_num, signature=sig)
+    return None
 
 
 def extract_typescript_symbols(content: str, rel_path: str, repo: str) -> List[CodeSymbol]:
     """Extract exported components, functions, interfaces, and types using syntactic regex scanning."""
     symbols: List[CodeSymbol] = []
-    lines = content.splitlines()
-
-    # Regex patterns for TypeScript / React declarations
-    re_component_const = re.compile(
-        r"^export\s+const\s+([A-Z][A-Za-z0-9_]*)(?:\s*:\s*(?:React\.)?(?:FC|FunctionComponent)(?:<[^>]+>)?)?\s*="
-    )
-    re_func_export = re.compile(r"^export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)")
-    re_const_export = re.compile(r"^export\s+const\s+([a-z][A-Za-z0-9_]*)\s*=")
-    re_interface_export = re.compile(r"^export\s+interface\s+([A-Za-z0-9_]+)")
-    re_type_export = re.compile(r"^export\s+type\s+([A-Za-z0-9_]+)")
-    re_class_export = re.compile(r"^export\s+(?:default\s+)?class\s+([A-Za-z0-9_]+)")
-
-    for idx, line in enumerate(lines):
-        line_num = idx + 1
+    for idx, line in enumerate(content.splitlines()):
         stripped = line.strip()
         if not stripped.startswith("export"):
             continue
-
-        # Check Component
-        m_comp = re_component_const.match(stripped)
-        if m_comp:
-            name = m_comp.group(1)
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind="component",
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line_num,
-                    signature=stripped[:100],
-                )
-            )
-            continue
-
-        # Check Interface
-        m_iface = re_interface_export.match(stripped)
-        if m_iface:
-            name = m_iface.group(1)
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind="interface",
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line_num,
-                    signature=f"interface {name}",
-                )
-            )
-            continue
-
-        # Check Type
-        m_type = re_type_export.match(stripped)
-        if m_type:
-            name = m_type.group(1)
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind="type",
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line_num,
-                    signature=f"type {name}",
-                )
-            )
-            continue
-
-        # Check Exported Function
-        m_func = re_func_export.match(stripped)
-        if m_func:
-            name = m_func.group(1)
-            # If name starts with capital letter and file is .tsx/.jsx, treat as component
-            is_comp = name[0].isupper() and (rel_path.endswith(".tsx") or rel_path.endswith(".jsx"))
-            kind = "component" if is_comp else "function"
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind=kind,
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line_num,
-                    signature=stripped[:100],
-                )
-            )
-            continue
-
-        # Check Class
-        m_class = re_class_export.match(stripped)
-        if m_class:
-            name = m_class.group(1)
-            symbols.append(
-                CodeSymbol(
-                    name=name,
-                    kind="class",
-                    repo=repo,
-                    file_path=rel_path,
-                    line_number=line_num,
-                    signature=f"class {name}",
-                )
-            )
-            continue
-
+        sym = _match_ts_export(stripped, rel_path, repo, idx + 1)
+        if sym is not None:
+            symbols.append(sym)
     return symbols
 
 
@@ -512,6 +437,59 @@ def scan_file_symbols(file_path: Path, rel_path: str, repo: str) -> List[CodeSym
     return []
 
 
+def _is_indexable_file(path: Path) -> bool:
+    fname = path.name.lower()
+    if fname.endswith((".bak", ".old", ".local")):
+        return False
+    ext = path.suffix.lower()
+    return ext in PYTHON_EXTS or ext in TS_JS_EXTS or ext in DOC_EXTS or fname == "docker-compose.yml"
+
+
+def _persist_file_symbols(
+    cursor: sqlite3.Cursor,
+    rel_path: str,
+    extracted: List[CodeSymbol],
+    mtime: float,
+    size: int,
+    now: int,
+) -> None:
+    cursor.execute("DELETE FROM symbols WHERE file_path = ?", (rel_path,))
+    for sym in extracted:
+        cursor.execute(
+            """
+            INSERT INTO symbols (name, kind, repo, file_path, line_number, signature, docstring, file_mtime, file_size, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (sym.name, sym.kind, sym.repo, sym.file_path, sym.line_number, sym.signature, sym.docstring, mtime, size, now),
+        )
+        cursor.execute(
+            "INSERT INTO symbol_edges (source_symbol, relation, target_entity, created_at) VALUES (?, 'defined_in', ?, ?)",
+            (sym.name, rel_path, now),
+        )
+    cursor.execute(
+        "INSERT OR REPLACE INTO indexed_files (file_path, mtime, size, symbol_count, indexed_at) VALUES (?, ?, ?, ?, ?)",
+        (rel_path, mtime, size, len(extracted), now),
+    )
+
+
+def _index_single_file(
+    cursor: sqlite3.Cursor, p: Path, repo_name: str, vault_root: Path, force: bool, now: int
+) -> Optional[int]:
+    try:
+        rel_path = str(p.relative_to(vault_root))
+    except ValueError:
+        rel_path = str(p)
+    stat = p.stat()
+    if not force:
+        cursor.execute("SELECT mtime, size FROM indexed_files WHERE file_path = ?", (rel_path,))
+        row = cursor.fetchone()
+        if row and row["mtime"] == stat.st_mtime and row["size"] == stat.st_size:
+            return None
+    extracted = scan_file_symbols(p, rel_path, repo_name)
+    _persist_file_symbols(cursor, rel_path, extracted, stat.st_mtime, stat.st_size, now)
+    return len(extracted)
+
+
 def index_repository(
     conn: sqlite3.Connection,
     repo_dir: Path,
@@ -523,89 +501,17 @@ def index_repository(
     files_indexed = 0
     symbols_indexed = 0
     now = int(time.time())
-
     cursor = conn.cursor()
-
     for root, dirs, files in os.walk(repo_dir):
-        # Prune ignored directories in-place
         dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".") and not d.endswith(".bak")]
-
         for f in files:
-            if f.endswith(".bak") or f.endswith(".old") or f.endswith(".local"):
-                continue
             p = Path(root) / f
-            ext = p.suffix.lower()
-            fname = p.name.lower()
-
-            if ext not in PYTHON_EXTS and ext not in TS_JS_EXTS and ext not in DOC_EXTS and fname != "docker-compose.yml":
+            if not _is_indexable_file(p):
                 continue
-
-            try:
-                rel_path = str(p.relative_to(vault_root))
-            except ValueError:
-                rel_path = str(p)
-
-            stat = p.stat()
-            mtime = stat.st_mtime
-            size = stat.st_size
-
-            if not force:
-                cursor.execute(
-                    "SELECT mtime, size FROM indexed_files WHERE file_path = ?",
-                    (rel_path,),
-                )
-                row = cursor.fetchone()
-                if row and row["mtime"] == mtime and row["size"] == size:
-                    # File unchanged; skip re-indexing
-                    continue
-
-            # Extract symbols from file
-            extracted = scan_file_symbols(p, rel_path, repo_name)
-
-            # Purge existing records for this file
-            cursor.execute("DELETE FROM symbols WHERE file_path = ?", (rel_path,))
-
-            # Insert newly extracted symbols
-            for sym in extracted:
-                cursor.execute(
-                    """
-                    INSERT INTO symbols (name, kind, repo, file_path, line_number, signature, docstring, file_mtime, file_size, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        sym.name,
-                        sym.kind,
-                        sym.repo,
-                        sym.file_path,
-                        sym.line_number,
-                        sym.signature,
-                        sym.docstring,
-                        mtime,
-                        size,
-                        now,
-                    ),
-                )
-                # Auto-generate cross-repo edges: (Symbol, defined_in, file_path)
-                cursor.execute(
-                    """
-                    INSERT INTO symbol_edges (source_symbol, relation, target_entity, created_at)
-                    VALUES (?, 'defined_in', ?, ?)
-                    """,
-                    (sym.name, rel_path, now),
-                )
-
-            # Record file metadata in indexed_files
-            cursor.execute(
-                """
-                INSERT OR REPLACE INTO indexed_files (file_path, mtime, size, symbol_count, indexed_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (rel_path, mtime, size, len(extracted), now),
-            )
-
-            files_indexed += 1
-            symbols_indexed += len(extracted)
-
+            count = _index_single_file(cursor, p, repo_name, vault_root, force, now)
+            if count is not None:
+                files_indexed += 1
+                symbols_indexed += count
     conn.commit()
     return files_indexed, symbols_indexed
 
@@ -671,6 +577,50 @@ def index_all(vault_root: Path, db_path: Path, force: bool = False) -> Dict[str,
     }
 
 
+def _append_filter_clauses(
+    sql: str, params: List[Any], repo: Optional[str], kind: Optional[str], prefix: str = ""
+) -> Tuple[str, List[Any]]:
+    if repo:
+        sql += f" AND {prefix}repo = ?"
+        params.append(repo)
+    if kind:
+        sql += f" AND {prefix}kind = ?"
+        params.append(kind)
+    return sql, params
+
+
+def _query_exact_symbols(
+    cursor: sqlite3.Cursor, clean_q: str, repo: Optional[str], kind: Optional[str], limit: int
+) -> List[Dict[str, Any]]:
+    sql = "SELECT name, kind, repo, file_path, line_number, signature, docstring FROM symbols WHERE name = ?"
+    sql, params = _append_filter_clauses(sql, [clean_q], repo, kind)
+    cursor.execute(sql + " LIMIT ?", [*params, limit])
+    return [dict(row) for row in cursor.fetchall()]
+
+
+def _query_fts_or_like(
+    cursor: sqlite3.Cursor, clean_q: str, repo: Optional[str], kind: Optional[str], limit: int
+) -> List[Dict[str, Any]]:
+    fts_query = clean_q.replace('"', '""')
+    sql = (
+        "SELECT s.name, s.kind, s.repo, s.file_path, s.line_number, s.signature, s.docstring "
+        "FROM symbols_fts f JOIN symbols s ON f.rowid = s.id WHERE symbols_fts MATCH ?"
+    )
+    sql, params = _append_filter_clauses(sql, [f'"{fts_query}"*'], repo, kind, prefix="s.")
+    try:
+        cursor.execute(sql + " ORDER BY rank LIMIT ?", [*params, limit])
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.OperationalError:
+        p_like = f"%{clean_q}%"
+        sql_fb = (
+            "SELECT name, kind, repo, file_path, line_number, signature, docstring "
+            "FROM symbols WHERE (name LIKE ? OR signature LIKE ? OR file_path LIKE ?)"
+        )
+        sql_fb, params_fb = _append_filter_clauses(sql_fb, [p_like, p_like, p_like], repo, kind)
+        cursor.execute(sql_fb + " LIMIT ?", [*params_fb, limit])
+        return [dict(row) for row in cursor.fetchall()]
+
+
 def search_symbols(
     db_path: Path,
     query: str,
@@ -682,78 +632,15 @@ def search_symbols(
     """Search code symbols using SQLite exact match and FTS5 ranking."""
     if not db_path.is_file():
         return []
-
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-
-    results: List[Dict[str, Any]] = []
-    clean_q = query.strip()
-
-    if exact:
-        sql = "SELECT name, kind, repo, file_path, line_number, signature, docstring FROM symbols WHERE name = ?"
-        params: List[Any] = [clean_q]
-        if repo:
-            sql += " AND repo = ?"
-            params.append(repo)
-        if kind:
-            sql += " AND kind = ?"
-            params.append(kind)
-        sql += " LIMIT ?"
-        params.append(limit)
-
-        cursor.execute(sql, params)
-        for row in cursor.fetchall():
-            results.append(dict(row))
-    else:
-        # FTS5 search with fallback to LIKE if query has special chars
-        fts_query = clean_q.replace('"', '""')
-        sql = """
-            SELECT s.name, s.kind, s.repo, s.file_path, s.line_number, s.signature, s.docstring
-            FROM symbols_fts f
-            JOIN symbols s ON f.rowid = s.id
-            WHERE symbols_fts MATCH ?
-        """
-        params = [f'"{fts_query}"*']
-
-        if repo:
-            sql += " AND s.repo = ?"
-            params.append(repo)
-        if kind:
-            sql += " AND s.kind = ?"
-            params.append(kind)
-
-        sql += " ORDER BY rank LIMIT ?"
-        params.append(limit)
-
-        try:
-            cursor.execute(sql, params)
-            for row in cursor.fetchall():
-                results.append(dict(row))
-        except sqlite3.OperationalError:
-            # Fallback to standard LIKE matching
-            sql_fallback = """
-                SELECT name, kind, repo, file_path, line_number, signature, docstring
-                FROM symbols
-                WHERE (name LIKE ? OR signature LIKE ? OR file_path LIKE ?)
-            """
-            p_like = f"%{clean_q}%"
-            params_fallback: List[Any] = [p_like, p_like, p_like]
-            if repo:
-                sql_fallback += " AND repo = ?"
-                params_fallback.append(repo)
-            if kind:
-                sql_fallback += " AND kind = ?"
-                params_fallback.append(kind)
-            sql_fallback += " LIMIT ?"
-            params_fallback.append(limit)
-
-            cursor.execute(sql_fallback, params_fallback)
-            for row in cursor.fetchall():
-                results.append(dict(row))
-
-    conn.close()
-    return results
+    try:
+        clean_q = query.strip()
+        if exact:
+            return _query_exact_symbols(conn.cursor(), clean_q, repo, kind, limit)
+        return _query_fts_or_like(conn.cursor(), clean_q, repo, kind, limit)
+    finally:
+        conn.close()
 
 
 def get_index_stats(db_path: Path) -> Dict[str, Any]:

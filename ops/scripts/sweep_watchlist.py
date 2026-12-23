@@ -504,10 +504,7 @@ def execute_sweep(
 # ============================================================================
 # 5. PRESENTATION & CLI ENTRYPOINT
 # ============================================================================
-def main(
-    argv: Sequence[str] | None = None,
-    gateway: WatchlistGateway | None = None,
-) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Sweep watchlist sources and generate digests")
     parser.add_argument("--path", help="Path to a specific Watchlist markdown file")
     parser.add_argument("--list", action="store_true", help="List all discovered watchlist files")
@@ -522,136 +519,125 @@ def main(
     parser.add_argument("--state-dir", default=STATE_DIR_DEFAULT, help="Directory for state cursors")
     parser.add_argument("--record-state", action="store_true", help="Update state cursor file after sweep")
     parser.add_argument("--show-state", action="store_true", help="Display current state for slug or note")
+    return parser
 
-    args = parser.parse_args(argv)
-    gw = gateway or WatchlistGateway()
 
-    if args.commit_pending:
-        if gw.exists(args.commit_pending):
-            cdata = json.loads(gw.read_text(args.commit_pending))
-        else:
-            cdata = json.loads(args.commit_pending)
-        slug = args.slug or cdata.get("slug")
-        if not slug and gw.exists(args.commit_pending):
-            stem = Path(args.commit_pending).stem
-            if stem and stem != "pending_cursors":
-                slug = stem
-        cursors = (
-            cdata.get("pending_cursors")
-            or cdata.get("repos")
-            or (
-                cdata
-                if isinstance(cdata, dict) and not any(k in cdata for k in ["slug", "items", "count"])
-                else {}
-            )
-        )
-        if not slug and cursors:
-            first_repo = next(iter(cursors.keys()))
-            found_slug, _ = find_repo_state(first_repo, args.state_dir, gateway=gw)
-            slug = found_slug
-        if not slug:
-            print(
-                "Error: slug required to commit pending cursors (pass --slug <name> or include 'slug' in JSON)",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        state = load_state(slug, args.state_dir, gateway=gw)
-        state.setdefault("repos", {}).update(cursors)
-        save_path = save_state(slug, state, args.state_dir, gateway=gw)
-        print(f"Committed {len(cursors)} cursors to {save_path}")
-        return 0
-
-    if args.list:
-        notes = list_watchlists(gateway=gw)
-        for n in notes:
-            meta = parse_watchlist_note(n, state_dir=args.state_dir, gateway=gw)
-            if meta:
-                print(f"{n} -> title='{meta['title']}' channel={meta['channel_id']}")
-        return 0
-
-    if args.repo:
-        since = args.since_tag
-        slug = args.slug
-        if not slug:
-            found_slug, _ = find_repo_state(args.repo, args.state_dir, gateway=gw)
-            slug = found_slug or args.repo.replace("/", "_")
-        if not since:
-            state = load_state(slug, args.state_dir, gateway=gw)
-            since = state.get("repos", {}).get(args.repo, {}).get("last_tag")
-        releases = github_releases(args.repo, since_tag=since, gateway=gw)
+def _handle_commit_pending(args: argparse.Namespace, gw: WatchlistGateway) -> int:
+    raw = gw.read_text(args.commit_pending) if gw.exists(args.commit_pending) else args.commit_pending
+    cdata = json.loads(raw)
+    slug = args.slug or cdata.get("slug")
+    if not slug and gw.exists(args.commit_pending):
+        stem = Path(args.commit_pending).stem
+        if stem and stem != "pending_cursors":
+            slug = stem
+    is_bare_map = isinstance(cdata, dict) and not any(k in cdata for k in ("slug", "items", "count"))
+    cursors = cdata.get("pending_cursors") or cdata.get("repos") or (cdata if is_bare_map else {})
+    if not slug and cursors:
+        slug, _ = find_repo_state(next(iter(cursors.keys())), args.state_dir, gateway=gw)
+    if not slug:
         print(
-            json.dumps(
-                {
-                    "repo": args.repo,
-                    "since_tag": since,
-                    "count": len(releases),
-                    "authenticated": bool(get_github_token(gateway=gw)),
-                    "releases": releases,
-                },
-                indent=2,
-            )
+            "Error: slug required to commit pending cursors (pass --slug <name> or include 'slug' in JSON)",
+            file=sys.stderr,
         )
-
-        if args.record_state and releases and isinstance(releases[0], dict) and "tag_name" in releases[0]:
-            state = load_state(slug, args.state_dir, gateway=gw)
-            state.setdefault("repos", {})[args.repo] = {
-                "last_tag": releases[0]["tag_name"],
-                "published_at": releases[0].get("published_at"),
-            }
-            save_path = save_state(slug, state, args.state_dir, gateway=gw)
-            print(f"Recorded state to {save_path}", file=sys.stderr)
-        return 0
-
-    if args.camofox:
-        html_out = camofox_fetch(args.camofox, gateway=gw)
-        if html_out:
-            print(html_out[:2000])
-            return 0
-        print(f"Failed to fetch {args.camofox} via Camofox", file=sys.stderr)
         sys.exit(1)
+    state = load_state(slug, args.state_dir, gateway=gw)
+    state.setdefault("repos", {}).update(cursors)
+    save_path = save_state(slug, state, args.state_dir, gateway=gw)
+    print(f"Committed {len(cursors)} cursors to {save_path}")
+    return 0
 
-    if args.scrape:
-        html_out = flaresolverr_fetch(args.scrape, gateway=gw)
-        if html_out:
-            print(html_out[:2000])
-            return 0
-        print(f"Failed to fetch {args.scrape} via FlareSolverr", file=sys.stderr)
-        sys.exit(1)
 
-    if args.query:
-        res = searxng_search(args.query, gateway=gw)
-        print(json.dumps(res, indent=2))
-        return 0
-
-    if args.path:
-        data = parse_watchlist_note(args.path, state_dir=args.state_dir, gateway=gw)
-        if not data:
-            print(f"Watchlist not found: {args.path}", file=sys.stderr)
-            sys.exit(1)
-        slug = args.slug or data["slug"]
+def _handle_repo_mode(args: argparse.Namespace, gw: WatchlistGateway) -> int:
+    slug = args.slug
+    if not slug:
+        found_slug, _ = find_repo_state(args.repo, args.state_dir, gateway=gw)
+        slug = found_slug or args.repo.replace("/", "_")
+    since = args.since_tag or load_state(slug, args.state_dir, gateway=gw).get("repos", {}).get(args.repo, {}).get("last_tag")
+    releases = github_releases(args.repo, since_tag=since, gateway=gw)
+    print(
+        json.dumps(
+            {
+                "repo": args.repo,
+                "since_tag": since,
+                "count": len(releases),
+                "authenticated": bool(get_github_token(gateway=gw)),
+                "releases": releases,
+            },
+            indent=2,
+        )
+    )
+    if args.record_state and releases and isinstance(releases[0], dict) and "tag_name" in releases[0]:
         state = load_state(slug, args.state_dir, gateway=gw)
-        if args.show_state:
-            print(json.dumps(state, indent=2))
-            return 0
+        state.setdefault("repos", {})[args.repo] = {
+            "last_tag": releases[0]["tag_name"],
+            "published_at": releases[0].get("published_at"),
+        }
+        print(f"Recorded state to {save_state(slug, state, args.state_dir, gateway=gw)}", file=sys.stderr)
+    return 0
 
-        if args.sweep:
-            out = execute_sweep(data, slug, state, gateway=gw)
-            if args.record_state and out["pending_cursors"]:
-                state.setdefault("repos", {}).update(out["pending_cursors"])
-                save_state(slug, state, args.state_dir, gateway=gw)
-            print(json.dumps(out, indent=2))
-            return 0
 
-        print(f"Parsed {data['title']}:")
-        print(f"  Slug: {data['slug']}")
-        print(f"  Target Channel ID: {data['channel_id']}")
-        print(f"  Auth Available: {bool(get_github_token(gateway=gw))}")
-        print(f"  Discovered Repos ({len(data.get('repos', []))}): {', '.join(data.get('repos', []))}")
-        print(f"  Discovered Queries ({len(data.get('queries', []))}): {', '.join(data.get('queries', []))}")
-        print(f"  State Path: {get_state_path(slug, args.state_dir, gateway=gw)}")
-        print(f"  Last Sweep: {state.get('last_sweep')}")
+def _handle_path_mode(args: argparse.Namespace, gw: WatchlistGateway) -> int:
+    data = parse_watchlist_note(args.path, state_dir=args.state_dir, gateway=gw)
+    if not data:
+        print(f"Watchlist not found: {args.path}", file=sys.stderr)
+        sys.exit(1)
+    slug = args.slug or data["slug"]
+    state = load_state(slug, args.state_dir, gateway=gw)
+    if args.show_state:
+        print(json.dumps(state, indent=2))
         return 0
+    if args.sweep:
+        out = execute_sweep(data, slug, state, gateway=gw)
+        if args.record_state and out["pending_cursors"]:
+            state.setdefault("repos", {}).update(out["pending_cursors"])
+            save_state(slug, state, args.state_dir, gateway=gw)
+        print(json.dumps(out, indent=2))
+        return 0
+    print(f"Parsed {data['title']}:")
+    print(f"  Slug: {data['slug']}")
+    print(f"  Target Channel ID: {data['channel_id']}")
+    print(f"  Auth Available: {bool(get_github_token(gateway=gw))}")
+    print(f"  Discovered Repos ({len(data.get('repos', []))}): {', '.join(data.get('repos', []))}")
+    print(f"  Discovered Queries ({len(data.get('queries', []))}): {', '.join(data.get('queries', []))}")
+    print(f"  State Path: {get_state_path(slug, args.state_dir, gateway=gw)}")
+    print(f"  Last Sweep: {state.get('last_sweep')}")
+    return 0
 
+
+def _handle_fetch_url(url: str, fetcher: Any, label: str, gw: WatchlistGateway) -> int:
+    html_out = fetcher(url, gateway=gw)
+    if html_out:
+        print(html_out[:2000])
+        return 0
+    print(f"Failed to fetch {url} via {label}", file=sys.stderr)
+    sys.exit(1)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    gateway: WatchlistGateway | None = None,
+) -> int:
+    args = _build_parser().parse_args(argv)
+    gw = gateway or WatchlistGateway()
+    if args.commit_pending:
+        return _handle_commit_pending(args, gw)
+    if args.list:
+        for note in list_watchlists(gateway=gw):
+            meta = parse_watchlist_note(note, state_dir=args.state_dir, gateway=gw)
+            if meta:
+                print(f"{note} -> title='{meta['title']}' channel={meta['channel_id']}")
+        return 0
+    if args.repo:
+        return _handle_repo_mode(args, gw)
+    if args.camofox:
+        return _handle_fetch_url(args.camofox, camofox_fetch, "Camofox", gw)
+    if args.scrape:
+        return _handle_fetch_url(args.scrape, flaresolverr_fetch, "FlareSolverr", gw)
+    if args.query:
+        print(json.dumps(searxng_search(args.query, gateway=gw), indent=2))
+        return 0
+    if args.path:
+        return _handle_path_mode(args, gw)
     notes = list_watchlists(gateway=gw)
     print(f"Discovered {len(notes)} watchlist notes across vault areas.")
     return 0
