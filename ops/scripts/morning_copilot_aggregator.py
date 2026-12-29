@@ -1219,14 +1219,14 @@ def generate_executive_markdown(report: MorningCopilotReport, section: str = "al
     section: 'all', 'executive' (wealth + homelab + chronos), or 'training' (biological recovery).
     """
     if section == "training":
-        lines = [f"# 🏋️ Biological Recovery & Training Directive - {report.date}", ""]
+        lines = [f"## 🏋️ Biological Recovery & Training Directive - {report.date}", ""]
         lines.extend(_render_biometrics_lines(report.eir, report.kratos))
         lines.extend(["", "## 🔍 Operational Review & Run Frictions",
                       "- Telemetry: Biological recovery metrics and Kratos training prescription verified.",
                       "- 0 frictions or inefficiencies encountered; run was clean and optimal."])
         return "\n".join(lines)
 
-    lines = [f"# 🌅 Morning Executive Copilot - {report.date}", ""]
+    lines = [f"## 🌅 Morning Executive Copilot - {report.date}", ""]
     if section in ("all", "both"):
         lines.append("## 🏋️ Biological Recovery & Training Directive")
         lines.extend(_render_biometrics_lines(report.eir, report.kratos))
@@ -1267,8 +1267,15 @@ def append_to_obsidian_journal(vault_path: str, target_date: str, content: str) 
                 f.write(header_block)
             logger.info("Appended Morning Copilot briefing to existing journal: %s", journal_path)
         else:
+            frontmatter = (
+                "---\n"
+                f"date: {target_date}\n"
+                "tags: [journal, briefing]\n"
+                'location: "Auckland"\n'
+                "---\n\n"
+            )
             with open(journal_path, "w", encoding="utf-8") as f:
-                f.write(f"# {target_date}\n{header_block}")
+                f.write(f"{frontmatter}# {target_date}\n\n{content}\n")
             logger.info("Created new journal note with Morning Copilot briefing: %s", journal_path)
         return True
     except Exception as exc:
