@@ -203,6 +203,73 @@ class BriefingRunnerTests(unittest.TestCase):
             self.assertFalse(journal.exists())
 
 
+def _sample_report(target_date: str = "2026-12-29") -> mca.MorningCopilotReport:
+    return mca.MorningCopilotReport(
+        date=target_date,
+        eir=mca.EirTelemetry(date=target_date, recovery_tier="unpopulated"),
+        kratos=mca.KratosTelemetry(date=target_date, iso_week="2026-W53", today_activity="Upper A"),
+        plutus=mca.PlutusTelemetry(as_of_date=target_date, runway_weeks=24.5),
+        odin=mca.OdinTelemetry(),
+        chronos=mca.ChronosSummary(date=target_date, available=True),
+    )
+
+
+class JournalFormattingTests(unittest.TestCase):
+    def test_generate_executive_markdown_uses_h2_headings(self) -> None:
+        report = _sample_report("2026-12-29")
+        for section, expected_h2 in (
+            ("all", "## 🌅 Morning Executive Copilot - 2026-12-29"),
+            ("executive", "## 🌅 Morning Executive Copilot - 2026-12-29"),
+            ("training", "## 🏋️ Biological Recovery & Training Directive - 2026-12-29"),
+        ):
+            md = mca.generate_executive_markdown(report, section=section)
+            self.assertTrue(md.startswith(expected_h2), f"section={section}: {md.splitlines()[0]}")
+            h1_lines = [line for line in md.splitlines() if line.startswith("# ")]
+            self.assertEqual(h1_lines, [], f"unexpected H1 lines in section={section}: {h1_lines}")
+
+    def test_append_to_obsidian_journal_creates_frontmatter_and_single_h1(self) -> None:
+        report = _sample_report("2026-12-29")
+        md = mca.generate_executive_markdown(report, section="executive")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ok = mca.append_to_obsidian_journal(tmpdir, "2026-12-29", md)
+            self.assertTrue(ok)
+            journal = Path(tmpdir) / "second-brain" / "Journal" / "2026" / "12" / "2026-12-29.md"
+            text = journal.read_text(encoding="utf-8")
+            expected_prefix = (
+                "---\n"
+                "date: 2026-12-29\n"
+                "tags: [journal, briefing]\n"
+                'location: "Auckland"\n'
+                "---\n\n"
+                "# 2026-12-29\n\n"
+                "## 🌅 Morning Executive Copilot - 2026-12-29\n"
+            )
+            self.assertTrue(text.startswith(expected_prefix), f"unexpected prefix:\n{text[:240]}")
+            h1_lines = [line for line in text.splitlines() if line.startswith("# ")]
+            self.assertEqual(h1_lines, ["# 2026-12-29"])
+
+    def test_append_to_obsidian_journal_existing_file_preserves_header(self) -> None:
+        report = _sample_report("2026-12-29")
+        md = mca.generate_executive_markdown(report, section="executive")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            journal_dir = Path(tmpdir) / "second-brain" / "Journal" / "2026" / "12"
+            journal_dir.mkdir(parents=True, exist_ok=True)
+            journal = journal_dir / "2026-12-29.md"
+            journal.write_text(
+                "---\ndate: 2026-12-29\ntags: [journal]\n---\n\n# 2026-12-29\n\nExisting entry.\n",
+                encoding="utf-8",
+            )
+            ok = mca.append_to_obsidian_journal(tmpdir, "2026-12-29", md)
+            self.assertTrue(ok)
+            text = journal.read_text(encoding="utf-8")
+            self.assertEqual(text.count("---"), 2)
+            self.assertNotIn("tags: [journal, briefing]", text)
+            self.assertNotIn('location: "Auckland"', text)
+            self.assertEqual([line for line in text.splitlines() if line.startswith("# ")], ["# 2026-12-29"])
+            self.assertIn("Existing entry.", text)
+            self.assertIn("## 🌅 Morning Executive Copilot - 2026-12-29", text)
+
+
 class TopicWatchRunnerTests(unittest.TestCase):
     def _write_watchlists(self, root: Path) -> None:
         for rel in topic_watch_runner.WATCHLIST_RELATIVE_PATHS:
