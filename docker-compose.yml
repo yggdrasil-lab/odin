@@ -344,6 +344,48 @@ services:
       restart_policy:
         condition: any
 
+  qmd:
+    image: ${REGISTRY_PREFIX}qmd:${STACK_NAME}
+    build:
+      context: ./qmd
+      dockerfile: Dockerfile
+    user: "1000:1000"
+    volumes:
+      - ${OBSIDIAN_VAULT_PATH}/second-brain:/vault:ro
+      - /opt/odin/qmd/cache:/opt/qmd/cache:rw
+      - /opt/odin/qmd/config:/opt/qmd/config:rw
+    environment:
+      QMD_LLAMA_GPU: "false"
+      XDG_CACHE_HOME: /opt/qmd/cache
+      XDG_CONFIG_HOME: /opt/qmd/config
+      HOME: /opt/qmd
+      TZ: Pacific/Auckland
+    networks:
+      - aether-net
+      - internal
+    labels:
+      - "com.docker.compose.project=${STACK_NAME}"
+    healthcheck:
+      test: ["CMD", "qmd", "--version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      endpoint_mode: dnsrr
+      placement:
+        constraints:
+          - node.role == manager
+      resources:
+        limits:
+          memory: 3G
+        reservations:
+          memory: 256M
+      restart_policy:
+        condition: any
+
   # Read-only Docker API for Huginn. Answers the "which task actually
   # restarted, and what did it log before it died?" class of question without
   # a shell on Gaia.

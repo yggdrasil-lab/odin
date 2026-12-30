@@ -1,0 +1,12 @@
+collections:
+  vault:
+    path: /vault
+    pattern: "**/*.md"
+    ignore:
+      - "x/**"
+      - "assets/**"
+      - "assets/screenshots/**"
+      - "**/assets/screenshots/**"
+      - ".obsidian/**"
+      - ".trash/**"
+    includeByDefault: true
