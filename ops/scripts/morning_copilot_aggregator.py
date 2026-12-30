@@ -1250,7 +1250,7 @@ def generate_executive_markdown(report: MorningCopilotReport, section: str = "al
 def append_to_obsidian_journal(vault_path: str, target_date: str, content: str) -> bool:
     """Appends executive copilot digest to today's Auckland Obsidian journal."""
     dt = datetime.strptime(target_date, "%Y-%m-%d").date()
-    journal_dir = os.path.join(vault_path, "second-brain", "Journal", dt.strftime("%Y"), dt.strftime("%m"))
+    journal_dir = os.path.join(vault_path, "second-brain", "03-journals", "daily", dt.strftime("%Y"), dt.strftime("%m"))
     journal_path = os.path.join(journal_dir, f"{target_date}.md")
 
     if not os.path.exists(journal_dir):

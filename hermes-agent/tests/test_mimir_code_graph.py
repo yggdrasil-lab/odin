@@ -118,7 +118,7 @@ Authoritative documentation for Odin LLM stack and services.
 ## 1. Executive Summary
 Overview of services.
 """
-        symbols = extract_markdown_symbols(sample_md, "Areas/90-Infrastructure/Odin/Odin Stack.md", "vault-areas")
+        symbols = extract_markdown_symbols(sample_md, "04-references/systems/Odin/Odin Stack.md", "vault-areas")
         self.assertEqual(len(symbols), 1)
         self.assertEqual(symbols[0].name, "Odin Stack Architecture")
         self.assertEqual(symbols[0].kind, "note")

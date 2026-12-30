@@ -34,7 +34,7 @@ def get_auckland_date(now_utc: datetime | None = None) -> str:
 def persist_journal_section(vault_path: Path, date_str: str, markdown: str) -> Path:
     """Append a rendered briefing section to today's Auckland Obsidian journal."""
     dt = datetime.strptime(date_str, "%Y-%m-%d").date()
-    journal_dir = vault_path / "second-brain" / "Journal" / dt.strftime("%Y") / dt.strftime("%m")
+    journal_dir = vault_path / "second-brain" / "03-journals" / "daily" / dt.strftime("%Y") / dt.strftime("%m")
     journal_dir.mkdir(parents=True, exist_ok=True)
     journal_path = journal_dir / f"{date_str}.md"
     clean_md = _sanitize_dashes(markdown).strip()

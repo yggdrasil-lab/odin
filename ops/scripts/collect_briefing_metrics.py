@@ -155,7 +155,8 @@ class BriefingCollectorGateway:
             j_path = (
                 self.vault_root
                 / "second-brain"
-                / "Journal"
+                / "03-journals"
+                / "daily"
                 / dt.strftime("%Y")
                 / dt.strftime("%m")
                 / f"{date_str}.md"

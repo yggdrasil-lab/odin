@@ -224,11 +224,11 @@ class WatchlistGateway:
     def list_watchlists(self) -> list[str]:
         env_vault = os.environ.get("VAULT_PATH") or os.environ.get("OBSIDIAN_VAULT_PATH")
         if env_vault:
-            vault_base = os.path.join(env_vault, "second-brain", "Areas")
+            vault_base = os.path.join(env_vault, "second-brain", "04-references")
         else:
-            vault_base = "/app/vault/second-brain/Areas"
-            if not os.path.exists(vault_base) and os.path.exists("/opt/atlas/vault/second-brain/Areas"):
-                vault_base = "/opt/atlas/vault/second-brain/Areas"
+            vault_base = "/app/vault/second-brain/04-references"
+            if not os.path.exists(vault_base) and os.path.exists("/opt/atlas/vault/second-brain/04-references"):
+                vault_base = "/opt/atlas/vault/second-brain/04-references"
         notes = glob.glob(f"{vault_base}/**/*Watchlist*.md", recursive=True)
         return sorted(notes)
 

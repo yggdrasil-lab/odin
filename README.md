@@ -180,4 +180,4 @@ Deploy workflow runs on the self-hosted `gaia` runner. Pushes to main auto-trigg
 
 ## Details
 
-Full documentation with service deep-dives, deployment pipeline, backup architecture, Hermes container internals, and pitfalls: see the Odin Stack reference in the vault under `Areas/90-Infrastructure/Odin/Odin Stack.md`.
+Full documentation with service deep-dives, deployment pipeline, backup architecture, Hermes container internals, and pitfalls: see the Odin Stack reference in the vault under `04-references/systems/Odin/Odin Stack.md`.

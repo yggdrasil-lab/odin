@@ -290,7 +290,8 @@ def write_journal_checkpoint(
     journal_file = (
         vault_root
         / "second-brain"
-        / "Journal"
+        / "03-journals"
+        / "daily"
         / f"{journal_date.year:04d}"
         / f"{journal_date.month:02d}"
         / f"{date_str}.md"
