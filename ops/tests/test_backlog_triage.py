@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -78,11 +79,20 @@ def _seed_vault(root: Path) -> None:
         )
 
 
+def _load_jev_shim() -> object:
+    shim_path = REPO_ROOT / "jev-shim" / "shim.py"
+    spec = importlib.util.spec_from_file_location("jev_shim_under_test", shim_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _mock_muninn_opener(recorded: list[dict[str, object]]) -> btr.Opener:
     verdict_map = {
-        "Traefik v3 Migration": ("promote", True, "Directly reduces ingress drift\u2014high leverage."),
-        "Family File Backup": ("keep", True, "Important resilience task when capacity opens."),
-        "Old Sale Wait": ("prune_candidate", False, "Low leverage wait item; review for archival."),
+        "Traefik v3 Migration": ("promote", "true", "9", "false"),
+        "Family File Backup": ("keep", "true", "7", "false"),
+        "Old Sale Wait": ("prune_candidate", "false", "2", "true"),
     }
 
     def _open(req: object, timeout: float = 20.0) -> _FakeHttpResponse:
@@ -95,10 +105,15 @@ def _mock_muninn_opener(recorded: list[dict[str, object]]) -> btr.Opener:
             }
         )
         user_text = payload["messages"][1]["content"]
-        for name, (verdict, aligned, rationale) in verdict_map.items():
+        for name, (verdict, aligned, score, stale) in verdict_map.items():
             if f"Effort: {name}" in user_text:
                 content = json.dumps(
-                    {"verdict": verdict, "aligned_with_areas": aligned, "rationale": rationale}
+                    {
+                        "verdict": verdict,
+                        "aligned_with_areas": aligned,
+                        "alignment_score": score,
+                        "stale": stale,
+                    }
                 )
                 return _FakeHttpResponse({"choices": [{"message": {"content": content}}]})
         raise AssertionError(f"Unexpected effort prompt: {user_text}")
@@ -157,6 +172,9 @@ class BacklogTriageTests(unittest.TestCase):
             self.assertNotIn("\u2014", text)
             self.assertNotIn("\u2013", text)
             self.assertIn("Traefik v3 Migration", text)
+            self.assertIn("score 9/10", text)
+            self.assertIn("updated 66d ago", text)
+            self.assertIn("flagged stale", text)
             self.assertIn("Family File Backup", text)
             self.assertIn("Old Sale Wait", text)
             self.assertIn("no backlog efforts were moved, archived, or deleted", text)
@@ -247,6 +265,30 @@ class BacklogTriageTests(unittest.TestCase):
                     dry_run=True,
                     jev_caller=lambda _msgs: json.dumps({"verdict": "delete_now", "rationale": "bad"}),
                 )
+
+    def test_jev_schema_passes_jev_shim_validation(self) -> None:
+        shim = _load_jev_shim()
+        shim.validate_questions_schema(btr._JEV_SCHEMA["questions"])  # type: ignore[attr-defined]
+        valid_types = shim.VALID_QUESTION_TYPES  # type: ignore[attr-defined]
+        for key, spec in btr._JEV_SCHEMA["questions"].items():
+            self.assertIn(spec["type"], valid_types, f"Invalid type for {key}")
+
+    def test_non_dry_run_checks_discord_env_before_scoring(self) -> None:
+        calls: list[int] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _seed_vault(Path(tmpdir))
+            with self.assertRaisesRegex(ValueError, "DISCORD_CHANNEL_INFO_ID"):
+                btr.run_backlog_triage(
+                    {
+                        "VAULT_PATH": tmpdir,
+                        "MUNINN_BASE_URL": "http://muninn:4000/v1",
+                        "MUNINN_MASTER_KEY": "k",
+                        "DISCORD_BOT_TOKEN": "tok",
+                    },
+                    dry_run=False,
+                    jev_caller=lambda _msgs: (calls.append(1) or "{}"),
+                )
+        self.assertEqual(calls, [])
 
     def test_module_and_output_have_zero_unicode_dashes(self) -> None:
         src = (REPO_ROOT / "ops" / "backlog_triage_runner.py").read_text(encoding="utf-8")

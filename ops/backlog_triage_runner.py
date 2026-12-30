@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -53,6 +53,8 @@ class TriageVerdict:
     effort: BacklogEffort
     verdict: str
     aligned_with_areas: bool
+    alignment_score: int
+    stale: bool
     rationale: str
 
 
@@ -193,11 +195,26 @@ _JEV_SCHEMA: dict[str, Any] = {
             "type": "noul",
             "instructions": "True if the effort objective directly supports one or more 01-areas goals",
         },
-        "rationale": {
-            "type": "text",
-            "instructions": "One concise ASCII sentence explaining the verdict",
+        "alignment_score": {
+            "type": "score",
+            "criteria": [
+                "Unaligned or superseded effort with minimal area impact",
+                "Weak or deferred alignment with area goals",
+                "Moderate alignment supporting an ongoing area",
+                "Direct high-leverage alignment with top-priority area goals",
+            ],
+        },
+        "stale": {
+            "type": "noul",
+            "instructions": "True if the effort appears stale, blocked indefinitely, or low leverage relative to current area priorities",
         },
     }
+}
+
+_VERDICT_GUIDANCE: dict[str, str] = {
+    "promote": "candidate for active promotion",
+    "keep": "retain in backlog",
+    "prune_candidate": "review manually for archival",
 }
 
 
@@ -236,22 +253,73 @@ def _extract_json_object(raw_content: str) -> dict[str, Any]:
     return loaded
 
 
-def parse_triage_verdict(effort: BacklogEffort, raw_content: str) -> TriageVerdict:
+def _parse_bool_flag(raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() == "true"
+
+
+def _parse_alignment_score(raw: Any, effort_slug: str) -> int:
+    if raw is None or raw == "":
+        raise BacklogTriageError(f"Missing alignment_score for effort {effort_slug}")
+    try:
+        score = int(round(float(str(raw).strip())))
+    except ValueError as exc:
+        raise BacklogTriageError(f"Invalid alignment_score {raw!r} for effort {effort_slug}") from exc
+    return max(1, min(10, score))
+
+
+def _format_age_fragment(updated_date: str, reference_date: date | None) -> str:
+    if reference_date is None:
+        return f"updated {updated_date}"
+    try:
+        updated = date.fromisoformat(updated_date)
+    except ValueError:
+        return f"updated {updated_date}"
+    age_days = max(0, (reference_date - updated).days)
+    return f"updated {age_days}d ago"
+
+
+def _build_rationale(
+    effort: BacklogEffort,
+    verdict: str,
+    aligned: bool,
+    score: int,
+    stale: bool,
+    reference_date: date | None,
+) -> str:
+    align_label = "area-aligned" if aligned else "weak area match"
+    freshness = "flagged stale" if stale else "fresh"
+    age_note = _format_age_fragment(effort.updated_date, reference_date)
+    guidance = _VERDICT_GUIDANCE[verdict]
+    raw = (
+        f"{align_label}, score {score}/10, {freshness}, "
+        f"priority {effort.priority}, {age_note}; {guidance}."
+    )
+    return _to_ascii(raw)[:240]
+
+
+def parse_triage_verdict(
+    effort: BacklogEffort,
+    raw_content: str,
+    *,
+    reference_date: date | None = None,
+) -> TriageVerdict:
     parsed = _extract_json_object(raw_content)
     verdict = _to_ascii(str(parsed.get("verdict") or "")).lower()
     if verdict not in VALID_VERDICTS:
         raise BacklogTriageError(f"Invalid verdict {verdict!r} for effort {effort.slug}")
-    aligned_raw = parsed.get("aligned_with_areas", False)
-    if isinstance(aligned_raw, bool):
-        aligned = aligned_raw
-    else:
-        aligned = str(aligned_raw).strip().lower() == "true"
-    rationale = _to_ascii(str(parsed.get("rationale") or "No rationale provided."))[:240]
+    aligned = _parse_bool_flag(parsed.get("aligned_with_areas", False))
+    score = _parse_alignment_score(parsed.get("alignment_score"), effort.slug)
+    stale = _parse_bool_flag(parsed.get("stale", False))
+    rationale = _build_rationale(effort, verdict, aligned, score, stale, reference_date)
     return TriageVerdict(
         effort=effort,
         verdict=verdict,
         aligned_with_areas=aligned,
-        rationale=rationale or "No rationale provided.",
+        alignment_score=score,
+        stale=stale,
+        rationale=rationale,
     )
 
 
@@ -451,20 +519,27 @@ def _build_default_jev_caller(
 
 
 def _publish_review(
-    env: Mapping[str, str],
     vault_path: Path,
     month_label: str,
     markdown: str,
     verdicts: Sequence[TriageVerdict],
     review_rel_path: str,
-    discord_client: DiscordClient | None,
+    channel_id: str,
+    client: DiscordClient,
 ) -> tuple[str, dict[str, object]]:
     written = write_review_note(vault_path, month_label, markdown)
-    channel_id = _require_env(env, "DISCORD_CHANNEL_INFO_ID")
-    client = discord_client or DiscordClient(_require_env(env, "DISCORD_BOT_TOKEN"))
     summary = render_discord_summary(month_label, verdicts, review_rel_path)
     discord_res = client.post_to_channel(channel_id, summary, title=f"Backlog Triage - {month_label}")
     return str(written), discord_res
+
+
+def _resolve_discord_target(
+    env: Mapping[str, str],
+    discord_client: DiscordClient | None,
+) -> tuple[str, DiscordClient]:
+    channel_id = _require_env(env, "DISCORD_CHANNEL_INFO_ID")
+    client = discord_client or DiscordClient(_require_env(env, "DISCORD_BOT_TOKEN"))
+    return channel_id, client
 
 
 def run_backlog_triage(
@@ -478,11 +553,16 @@ def run_backlog_triage(
     opener: Opener | None = None,
 ) -> dict[str, object]:
     month_label, generated_date = _resolve_dates(target_month, now_utc)
+    ref_date = date.fromisoformat(generated_date)
     model = (env.get("JEV_MODEL") or DEFAULT_JEV_MODEL).strip() or DEFAULT_JEV_MODEL
     caller = jev_caller or _build_default_jev_caller(env, model=model, opener=opener)
+    discord_target = None if dry_run else _resolve_discord_target(env, discord_client)
     vault_path = _resolve_vault_path(env)
     areas = load_area_goals(vault_path)
-    verdicts = [parse_triage_verdict(e, caller(build_jev_messages(e, areas))) for e in load_backlog_efforts(vault_path)]
+    verdicts = [
+        parse_triage_verdict(e, caller(build_jev_messages(e, areas)), reference_date=ref_date)
+        for e in load_backlog_efforts(vault_path)
+    ]
     markdown = render_review_markdown(month_label, generated_date, verdicts, model=model)
     review_rel_path = (REVIEW_REL_DIR / f"{month_label}-Backlog-Triage.md").as_posix()
     result: dict[str, object] = {
@@ -494,10 +574,10 @@ def run_backlog_triage(
         "review_path": review_rel_path,
         "markdown": markdown,
     }
-    if dry_run:
+    if discord_target is None:
         return result
     written_path, discord_res = _publish_review(
-        env, vault_path, month_label, markdown, verdicts, review_rel_path, discord_client
+        vault_path, month_label, markdown, verdicts, review_rel_path, discord_target[0], discord_target[1]
     )
     result["written_path"] = written_path
     result["discord"] = discord_res
