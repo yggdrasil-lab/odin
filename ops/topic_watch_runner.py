@@ -15,11 +15,11 @@ from ops.discord_client import DiscordClient
 
 AUCKLAND_TZ = ZoneInfo("Pacific/Auckland")
 WATCHLIST_RELATIVE_PATHS: tuple[str, ...] = (
-    "second-brain/Areas/90-Infrastructure/Infrastructure & Homelab Watchlist.md",
-    "second-brain/Areas/90-Infrastructure/Artificial Intelligence Watchlist.md",
-    "second-brain/Areas/20-Career/Software Engineering Watchlist.md",
-    "second-brain/Areas/10-Wealth/Wealth & Finance Watchlist.md",
-    "second-brain/Areas/00-Health/Health & Fitness Watchlist.md",
+    "second-brain/04-references/systems/Infrastructure & Homelab Watchlist.md",
+    "second-brain/04-references/systems/Artificial Intelligence Watchlist.md",
+    "second-brain/04-references/concepts/Software Engineering Watchlist.md",
+    "second-brain/04-references/concepts/Wealth & Finance Watchlist.md",
+    "second-brain/04-references/concepts/Health & Fitness Watchlist.md",
 )
 
 SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"

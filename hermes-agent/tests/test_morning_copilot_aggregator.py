@@ -309,7 +309,7 @@ class TestMorningCopilotAggregator(unittest.TestCase):
             success = append_to_obsidian_journal(temp_vault, test_date, test_content)
             self.assertTrue(success)
 
-            expected_path = os.path.join(temp_vault, "second-brain", "Journal", "2026", "11", "2026-11-09.md")
+            expected_path = os.path.join(temp_vault, "second-brain", "03-journals", "daily", "2026", "11", "2026-11-09.md")
             self.assertTrue(os.path.exists(expected_path))
             with open(expected_path, "r", encoding="utf-8") as f:
                 saved = f.read()

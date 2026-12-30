@@ -174,7 +174,7 @@ class BriefingRunnerTests(unittest.TestCase):
                 chronos_fetcher=lambda _u, d: mca.ChronosSummary(date=d, available=True),
                 odysseus_fetcher=lambda _d, _u, _t: mca.OdysseusTravelDigest(status="none"),
             )
-            journal = Path(tmpdir) / "second-brain" / "Journal" / "2026" / "12" / "2026-12-23.md"
+            journal = Path(tmpdir) / "second-brain" / "03-journals" / "daily" / "2026" / "12" / "2026-12-23.md"
             self.assertTrue(journal.is_file())
             self.assertIn("Host Disk Usage", journal.read_text(encoding="utf-8"))
             self.assertIn("plutus_api", res["markdown"])
@@ -199,7 +199,7 @@ class BriefingRunnerTests(unittest.TestCase):
             self.assertIn("# 🌅 Daily Briefing - 2026-12-23", res["markdown"])
             self.assertIn("Upper A", res["markdown"])
             self.assertIn("added standalone runner", res["markdown"])
-            journal = Path(tmpdir) / "second-brain" / "Journal" / "2026" / "12" / "2026-12-23.md"
+            journal = Path(tmpdir) / "second-brain" / "03-journals" / "daily" / "2026" / "12" / "2026-12-23.md"
             self.assertFalse(journal.exists())
 
 
@@ -233,7 +233,7 @@ class JournalFormattingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             ok = mca.append_to_obsidian_journal(tmpdir, "2026-12-29", md)
             self.assertTrue(ok)
-            journal = Path(tmpdir) / "second-brain" / "Journal" / "2026" / "12" / "2026-12-29.md"
+            journal = Path(tmpdir) / "second-brain" / "03-journals" / "daily" / "2026" / "12" / "2026-12-29.md"
             text = journal.read_text(encoding="utf-8")
             expected_prefix = (
                 "---\n"
@@ -252,7 +252,7 @@ class JournalFormattingTests(unittest.TestCase):
         report = _sample_report("2026-12-29")
         md = mca.generate_executive_markdown(report, section="executive")
         with tempfile.TemporaryDirectory() as tmpdir:
-            journal_dir = Path(tmpdir) / "second-brain" / "Journal" / "2026" / "12"
+            journal_dir = Path(tmpdir) / "second-brain" / "03-journals" / "daily" / "2026" / "12"
             journal_dir.mkdir(parents=True, exist_ok=True)
             journal = journal_dir / "2026-12-29.md"
             journal.write_text(
@@ -271,6 +271,16 @@ class JournalFormattingTests(unittest.TestCase):
 
 
 class TopicWatchRunnerTests(unittest.TestCase):
+    def test_watchlist_paths_use_04_references_taxonomy(self) -> None:
+        expected = (
+            "second-brain/04-references/systems/Infrastructure & Homelab Watchlist.md",
+            "second-brain/04-references/systems/Artificial Intelligence Watchlist.md",
+            "second-brain/04-references/concepts/Software Engineering Watchlist.md",
+            "second-brain/04-references/concepts/Wealth & Finance Watchlist.md",
+            "second-brain/04-references/concepts/Health & Fitness Watchlist.md",
+        )
+        self.assertEqual(topic_watch_runner.WATCHLIST_RELATIVE_PATHS, expected)
+
     def _write_watchlists(self, root: Path) -> None:
         for rel in topic_watch_runner.WATCHLIST_RELATIVE_PATHS:
             path = root / rel

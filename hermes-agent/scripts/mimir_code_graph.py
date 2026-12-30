@@ -637,15 +637,15 @@ def index_all(vault_root: Path, db_path: Path, force: bool = False) -> Dict[str,
                 if s_count > 0:
                     repo_stats[repo_name] = s_count
 
-    # 2. Index Obsidian vault documentation (Areas & Efforts)
-    areas_dir = vault_root / "second-brain" / "Areas"
+    # 2. Index Obsidian vault documentation (04-references/systems & 02-efforts)
+    areas_dir = vault_root / "second-brain" / "04-references" / "systems"
     if areas_dir.is_dir():
         f_count, s_count = index_repository(conn, areas_dir, "vault-areas", vault_root, force=force)
         total_files += f_count
         total_symbols += s_count
         repo_stats["vault-areas"] = s_count
 
-    efforts_dir = vault_root / "second-brain" / "Efforts"
+    efforts_dir = vault_root / "second-brain" / "02-efforts"
     if efforts_dir.is_dir():
         f_count, s_count = index_repository(conn, efforts_dir, "vault-efforts", vault_root, force=force)
         total_files += f_count
