@@ -126,6 +126,7 @@ jobs:
           # Write config files and preserve strict private-node permissions on control sockets/locks/SSH keys
           docker run --rm -v /opt/odin/mnemosyne:/opt/mnemosyne alpine sh -c "chown -R 1000:1000 /opt/mnemosyne && chmod 775 /opt/mnemosyne"
           docker run --rm -v /opt/odin/ops:/opt/ops alpine sh -c "mkdir -p /opt/ops/topic-watches && chown -R 1000:1000 /opt/ops && chmod 775 /opt/ops /opt/ops/topic-watches"
+          docker run --rm -v /opt/odin/qmd:/opt/qmd alpine sh -c "mkdir -p /opt/qmd/cache /opt/qmd/config && chown -R 1000:1000 /opt/qmd && chmod 775 /opt/qmd /opt/qmd/cache /opt/qmd/config"
           docker run --rm -i -v /opt/odin/hermes:/opt/data alpine sh -c "mkdir -p /opt/data && cat > /opt/data/config.yaml && chmod 644 /opt/data/config.yaml && chown -R 1000:1000 /opt/data && chmod 755 /opt/data 2>/dev/null || true && chmod 600 /opt/data/gateway.sock /opt/data/gateway.lock 2>/dev/null || true" < config/hermes/config.yaml
           
           curl -fsSL https://raw.githubusercontent.com/yggdrasil-lab/yggdrasil-os/main/deploy/deploy.sh -o /tmp/deploy.sh
@@ -136,5 +137,5 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/yggdrasil-lab/yggdrasil-os/main/deploy/verify_convergence.sh -o /tmp/verify_convergence.sh
           chmod +x /tmp/verify_convergence.sh
-          /tmp/verify_convergence.sh "odin" odin_mnemosyne odin_ops odin_huginn-gateway odin_huginn-dashboard
+          /tmp/verify_convergence.sh "odin" odin_mnemosyne odin_ops odin_huginn-gateway odin_huginn-dashboard odin_qmd
 
