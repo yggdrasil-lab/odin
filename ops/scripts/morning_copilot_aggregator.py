@@ -37,39 +37,26 @@ def _ensure_local_scripts_on_path() -> None:
     scripts_dir = Path(__file__).resolve().parent
     if str(scripts_dir) not in sys.path:
         sys.path.insert(0, str(scripts_dir))
-    repo_hermes_dir = scripts_dir.parent / "hermes-agent"
-    if (repo_hermes_dir / "odin_runtime").is_dir() and str(repo_hermes_dir) not in sys.path:
-        sys.path.insert(0, str(repo_hermes_dir))
 
 
 _ensure_local_scripts_on_path()
-try:
-    from odysseus_briefing import (  # noqa: E402
-        OdysseusTravelDigest,
-        fetch_odysseus_travel_briefings,
-        format_odysseus_briefing_section,
-    )
-except ImportError:
-    from odin_runtime.odysseus_briefing import (  # noqa: E402
-        OdysseusTravelDigest,
-        fetch_odysseus_travel_briefings,
-        format_odysseus_briefing_section,
-    )
+from odysseus_briefing import (  # noqa: E402
+    OdysseusTravelDigest,
+    fetch_odysseus_travel_briefings,
+    format_odysseus_briefing_section,
+)
 
 try:
     from audit_swarm_health import audit_swarm_services
 except ImportError:
-    try:
-        from hermes_agent.scripts.audit_swarm_health import audit_swarm_services
-    except ImportError:
-        def audit_swarm_services() -> Dict[str, Any]:
-            return {
-                "status": "PASS",
-                "total_services": 0,
-                "healthy_services": 0,
-                "degraded_count": 0,
-                "degraded_services": [],
-            }
+    def audit_swarm_services() -> Dict[str, Any]:
+        return {
+            "status": "PASS",
+            "total_services": 0,
+            "healthy_services": 0,
+            "degraded_count": 0,
+            "degraded_services": [],
+        }
 
 logging.basicConfig(
     level=logging.INFO,
@@ -85,7 +72,6 @@ DEFAULT_PLUTUS_URL = os.environ.get("PLUTUS_API_URL", "http://plutus-api:8000")
 DEFAULT_CHRONOS_URL = os.environ.get("CHRONOS_API_URL", "http://chronos-api:8000")
 DEFAULT_ODYSSEUS_MCP_URL = os.environ.get("ODYSSEUS_MCP_URL", "http://odysseus-api:8000/mcp")
 DEFAULT_ODYSSEUS_MCP_TOKEN = os.environ.get("ODYSSEUS_MCP_TOKEN", "")
-DEFAULT_HUGINN_URL = os.environ.get("HUGINN_GATEWAY_URL", "http://huginn-gateway:8642")
 
 OBSIDIAN_VAULT_PATH = os.environ.get(
     "VAULT_PATH",

@@ -395,11 +395,38 @@ class RunJobAndComposeInvariantTests(unittest.TestCase):
         self.assertEqual(alerts[0][0], "999")
         self.assertEqual(alerts[0][1], "executive-briefing")
 
+    def test_backlog_triage_cli_dispatch_and_env_validation(self) -> None:
+        with patch("ops.run_job.run_backlog_triage", return_value={"job": "backlog-triage", "markdown": "# ok"}) as mock_run:
+            rc = run_job.main(
+                ["backlog-triage", "--dry-run"],
+                env={},
+            )
+        self.assertEqual(rc, 0)
+        mock_run.assert_called_once_with({}, dry_run=True)
+
+        alerts: list[tuple[str, str, str]] = []
+        rc_missing = run_job.main(
+            ["backlog-triage"],
+            env={"DISCORD_BOT_TOKEN": "tok", "DISCORD_CHANNEL_INFO_ID": "111", "DISCORD_USER_ID": "999"},
+            dm_sender=lambda _t, uid, job, err: alerts.append((uid, job, err)),
+        )
+        self.assertEqual(rc_missing, 1)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0][1], "backlog-triage")
+        self.assertIn("MUNINN_BASE_URL", alerts[0][2])
+
     def test_compose_deploy_and_zero_dashes_invariants(self) -> None:
         compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-        ops_block = compose.split("  ops:\n", 1)[1].split("\n  # Read-only Docker API", 1)[0]
+        self.assertNotIn("docker.sock", compose)
+        self.assertNotIn("hermes-agent", compose)
+        self.assertNotIn("huginn-gateway", compose)
+        self.assertNotIn("huginn-dashboard", compose)
+        self.assertNotIn("mnemosyne", compose)
+        self.assertNotIn("docker-socket-proxy", compose)
+        self.assertNotIn("hermes_ssh_key", compose)
+
+        ops_block = compose.split("  ops:\n", 1)[1].split("\n  qmd:\n", 1)[0]
         self.assertNotIn(":-", ops_block)
-        self.assertNotIn("docker.sock", ops_block)
         self.assertIn('user: "1000:1000"', ops_block)
         self.assertIn('command: ["sleep", "infinity"]', ops_block)
         self.assertIn("aether-net", ops_block)
@@ -411,7 +438,7 @@ class RunJobAndComposeInvariantTests(unittest.TestCase):
         self.assertIn("MUNINN_BASE_URL: http://muninn:4000/v1", deploy)
         self.assertIn("/opt/ops/topic-watches", deploy)
         self.assertIn(
-            '/tmp/verify_convergence.sh "odin" odin_mnemosyne odin_ops odin_huginn-gateway odin_huginn-dashboard',
+            '/tmp/verify_convergence.sh "odin" odin_muninn odin_jev-shim odin_ops odin_qmd',
             deploy,
         )
 

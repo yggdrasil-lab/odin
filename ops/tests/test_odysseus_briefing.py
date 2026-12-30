@@ -13,13 +13,11 @@ from unittest.mock import patch
 import urllib.error
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-HERMES_AGENT_DIR = os.path.dirname(TESTS_DIR)
-SCRIPTS_DIR = os.path.join(HERMES_AGENT_DIR, "scripts")
-for path_entry in (HERMES_AGENT_DIR, SCRIPTS_DIR):
-    if path_entry not in sys.path:
-        sys.path.insert(0, path_entry)
+SCRIPTS_DIR = os.path.join(os.path.dirname(TESTS_DIR), "scripts")
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
 
-from odin_runtime.odysseus_briefing import (  # noqa: E402
+from odysseus_briefing import (  # noqa: E402
     OdysseusTravelDigest,
     fetch_odysseus_travel_briefings,
     format_odysseus_briefing_section,
