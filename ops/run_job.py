@@ -15,6 +15,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[1])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from ops.backlog_triage_runner import run_backlog_triage  # noqa: E402
 from ops.briefing_runner import run_daily_briefing, run_executive_briefing  # noqa: E402
 from ops.discord_client import DiscordClient  # noqa: E402
 from ops.host_telemetry import read_host_telemetry_stdin  # noqa: E402
@@ -31,10 +32,12 @@ def _validate_job_env(job: str, env: Mapping[str, str], dry_run: bool) -> None:
     if dry_run:
         return
     required = ["DISCORD_BOT_TOKEN"]
-    if job in ("executive-briefing", "daily-briefing"):
+    if job in ("executive-briefing", "daily-briefing", "backlog-triage"):
         required.append("DISCORD_CHANNEL_INFO_ID")
     elif job == "topic-watch":
         required.append("DISCORD_CHANNEL_WATCH_ID")
+    if job == "backlog-triage":
+        required.extend(["MUNINN_BASE_URL", "MUNINN_MASTER_KEY"])
     missing = [key for key in required if not (env.get(key) or "").strip()]
     if missing:
         raise ValueError(f"Missing required environment variables for {job}: {', '.join(missing)}")
@@ -46,6 +49,8 @@ def _dispatch_job(
 ) -> dict[str, object]:
     if args.job == "topic-watch":
         return run_topic_watch(env, dry_run=args.dry_run)
+    if args.job == "backlog-triage":
+        return run_backlog_triage(env, dry_run=args.dry_run)
     if not args.host_telemetry_stdin:
         raise ValueError(f"{args.job} requires --host-telemetry-stdin")
     snapshot = read_host_telemetry_stdin()
@@ -75,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Standalone odin_ops scheduled job runner.")
     parser.add_argument(
         "job",
-        choices=["executive-briefing", "daily-briefing", "topic-watch"],
+        choices=["executive-briefing", "daily-briefing", "topic-watch", "backlog-triage"],
         help="Scheduled job to execute",
     )
     parser.add_argument(

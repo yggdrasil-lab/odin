@@ -127,8 +127,8 @@ Overview of services.
         """Verify extraction of Swarm services from docker-compose.yml."""
         sample_compose = """
 services:
-  huginn-gateway:
-    image: hermes-agent:odin
+  ops:
+    image: odin-ops:odin
     networks:
       - aether-net
 
@@ -137,7 +137,7 @@ services:
 """
         symbols = extract_compose_symbols(sample_compose, "Forge/odin/docker-compose.yml", "odin")
         names = [s.name for s in symbols]
-        self.assertIn("huginn-gateway", names)
+        self.assertIn("ops", names)
         self.assertIn("muninn", names)
         self.assertEqual(symbols[0].kind, "service")
 
